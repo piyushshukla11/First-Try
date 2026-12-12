@@ -7,7 +7,7 @@ import { GameSim } from '../src/game/sim.js';
 
 const [argMap, argMode] = process.argv.slice(2);
 const runs = [];
-for (const m of argMap ? [argMap] : MAP_IDS) for (const mode of argMode ? [argMode] : ['ffa', 'tdm', 'dom']) runs.push([m, mode]);
+for (const m of argMap ? [argMap] : MAP_IDS) for (const mode of argMode ? [argMode] : ['ffa', 'tdm', 'dom', 'ctf']) runs.push([m, mode]);
 let totalFails = 0;
 for (const [mapId, mode] of runs) totalFails += run(mapId, mode);
 console.log(totalFails ? `${totalFails} FAILURE(S)` : 'sim: all checks passed');
@@ -40,6 +40,7 @@ let kills = 0;
 let shots = 0;
 let friendly = 0;
 let captures = 0;
+const flagEvents = {};
 const lastLevel = new Map(sim.bots.map((b) => [b, world.floorOf(b.body.y)]));
 let worstStall = 0;
 const tStart = Date.now();
@@ -53,6 +54,7 @@ for (let k = 0; k < SECONDS / dt; k++) {
     }
     if (e.type === 'shot') shots++;
     if (e.type === 'point' && e.team != null) captures++;
+    if (e.type === 'flag') flagEvents[e.what] = (flagEvents[e.what] || 0) + 1;
   }
   for (const b of sim.bots) {
     if (!b.alive) {
@@ -110,6 +112,11 @@ if (mode === 'dom') {
   console.log(`points: ${sim.points.map((p) => `${p.id}=${p.owner == null ? '-' : ['red', 'blue'][p.owner]}`).join(' ')}  score red ${sim.teamScore[0]} · blue ${sim.teamScore[1]}  captures: ${captures}`);
   if (captures < 3) (fails++, console.log('FAIL: bots did not fight over the points'));
   if (sim.teamScore[0] + sim.teamScore[1] < 30) (fails++, console.log('FAIL: points did not score'));
+}
+if (mode === 'ctf') {
+  console.log(`flags: ${JSON.stringify(flagEvents)}  captures red ${sim.teamScore[0]} · blue ${sim.teamScore[1]}`);
+  if (!flagEvents.taken) (fails++, console.log('FAIL: nobody took a flag'));
+  if (!(sim.teamScore[0] + sim.teamScore[1] > 0) && !flagEvents.returned) (fails++, console.log('FAIL: flags were never captured or returned'));
 }
 if (mode !== 'ffa' && Math.abs(sim.bots.filter((b) => b.team === 0).length - sim.bots.filter((b) => b.team === 1).length) > 1) (fails++, console.log('FAIL: teams are unbalanced'));
 return fails;

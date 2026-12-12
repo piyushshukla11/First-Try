@@ -3,7 +3,7 @@
 A first-person arena shooter with powers (React + Three.js). Two maps: **Halden Tower**, a fully
 walkable nine-level glass tower, and **Kessler District**, a city block with streets, shops you can
 walk into and rooftops. Six characters, each with two abilities and an ultimate: see through walls,
-phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all, team deathmatch or domination, against bots or online with up to 6 friends.
+phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all, team deathmatch, domination or capture the flag, against bots or online with up to 6 friends.
 
 ```bash
 npm install
@@ -77,6 +77,18 @@ visit after that takes about a minute to wake up.
   can tour every roof, and team spawns are on the right side.
 - Bots plan across separate rooftops: a breadth-first search over (storey, area) nodes picks which
   stairs to take (down one building, across the street, up another).
+
+## Capture the flag
+
+- Red's flag is at the west base, Blue's at the east (city: the two ends of the avenue; tower: west wing
+  floor 2, east wing floor 8). Touch the enemy flag to take it, bring it to your own flag to score; your
+  flag must be at home. Kill the carrier and the flag drops; touch your own dropped flag to send it home
+  (it also goes home by itself after 25 s). Carriers can't stay invisible. First to 3/5/7 captures
+  (online 3).
+- Flags wave on poles in the team colour, with a beam and a floating marker (TAKEN / DROPPED and the
+  distance); flag status badges at the top; the minimap shows both flags.
+- Bots: carriers run home, the rest attack, defend, chase whoever has their flag and return it; attackers
+  keep moving on the objective while they shoot.
 
 ## Domination
 

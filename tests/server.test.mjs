@@ -159,6 +159,23 @@ try {
   const after = await api('srvtest');
   ok(after.map === 'tower' && after.mode === 'ffa', 'the room now plays the new map');
 
+  // Capture the flag: walk onto the enemy flag, carry it home, score
+  const F = client({ room: 'ctftest', name: 'Foxtrot', bots: 0, map: 'city', mode: 'ctf' });
+  await F.ready;
+  await F.until(() => F.welcome && F.last?.m?.flags);
+  const myTeam = F.welcome.team;
+  const [, ex, ey, ez] = F.last.m.flags[1 - myTeam];
+  const [, hx, hy, hz] = F.last.m.flags[myTeam];
+  const st = (x, y, z) => F.send({ t: 's', x, y, z, yaw: 0, pitch: 0, mv: 3, w: 'rifle' });
+  st(ex, ey, ez); // within a second of spawning, any move is accepted
+  await F.until(() => F.last?.m?.flags?.[1 - myTeam]?.[0] === 'carried');
+  ok(F.last.m.flags[1 - myTeam][0] === 'carried' && F.last.m.flags[1 - myTeam][4] === F.welcome.id, 'touching the enemy flag picks it up');
+  for (let k = 0; k < 18; k++) st(hx, hy, hz); // the server accepts a far move after it insists
+  await F.until(() => F.last?.m?.ts?.[myTeam] === 1);
+  ok(F.last?.m?.ts?.[myTeam] === 1 && F.last.m.flags[1 - myTeam][0] === 'home', 'bringing it to your own flag scores a capture and sends it home');
+  ok(F.events.some((e) => e.k === 'flag' && e.what === 'captured'), 'everyone is told about the capture');
+  F.ws.close();
+
   // a Domination room: three points in the snapshot
   const D = client({ room: 'domtest', name: 'Delta', bots: 2, map: 'city', mode: 'dom' });
   await D.ready;

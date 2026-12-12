@@ -32,6 +32,7 @@ export class GameSim {
     this.battle = false;
     this.mode = 'ffa'; // 'ffa' | 'tdm' | 'dom'
     this.points = []; // Domination capture points
+    this.flags = []; // Capture the flag: [red flag, blue flag]
     this.teamScore = [0, 0];
   }
 
@@ -45,7 +46,12 @@ export class GameSim {
   }
 
   get teams() {
-    return this.mode === 'tdm' || this.mode === 'dom';
+    return this.mode === 'tdm' || this.mode === 'dom' || this.mode === 'ctf';
+  }
+
+  resetFlags() {
+    this.flags = this.mode === 'ctf' && this.world.flagSpots ? this.world.flagSpots().map((p, i) => ({ team: i, home: { x: p.x, y: p.y, z: p.z }, x: p.x, y: p.y, z: p.z, state: 'home', carrier: null, droppedAt: 0 })) : [];
+    for (const a of this.actors) a.flag = null;
   }
 
   // the team with fewer fighters (ties go to red)
@@ -65,6 +71,7 @@ export class GameSim {
     const tdm = this.teams;
     this.points = mode === 'dom' && this.world.domPoints ? this.world.domPoints().map((p) => ({ ...p, owner: null, prog: 0, n: [0, 0] })) : [];
     this.domT = 0;
+    this.resetFlags();
     if (this.player) this.player.team = tdm ? 0 : null;
     for (const r of this.remotes) r.team = tdm ? r.team ?? this.smallerTeam(r) : null;
     if (on) {
@@ -181,6 +188,7 @@ export class GameSim {
 
   // ------------------------------------------------------------ queries
   isCloaked(a, now = this.now) {
+    if (a.flag) return false; // a flag carrier can't hide
     return active(a, 'cloak', now) && now >= a.revealUntil;
   }
 
@@ -587,6 +595,7 @@ export class GameSim {
     this.#updateAbilities(dt, now);
     this.#updateGrenades(dt);
     if (this.mode === 'dom' && this.authority && (this.battle || this.remotes.length)) this.#updatePoints(dt);
+    if (this.mode === 'ctf' && this.authority && (this.battle || this.remotes.length)) this.#updateFlags();
     for (const a of this.actors) {
       if (a.proxy) continue; // drawn from network snapshots
       if (!a.alive) {
@@ -674,6 +683,65 @@ export class GameSim {
       this.domT -= 2;
       for (const p of this.points) if (p.owner != null) this.teamScore[p.owner]++;
     }
+  }
+
+  // Capture the flag: take the enemy flag by touching it, bring it to your own flag (which must be at
+  // home) to score. A carrier who dies drops it; touching your own dropped flag sends it home, and a
+  // flag left on the ground goes home by itself after 25 s.
+  #updateFlags() {
+    const now = this.now;
+    const near = (a, f) => Math.hypot(a.x - f.x, a.z - f.z) < 1.5 && Math.abs(a.body.y - f.y) < 2;
+    for (const f of this.flags) {
+      if (f.state === 'carried') {
+        const c = f.carrier;
+        if (!c || !c.alive || !this.actors.includes(c)) {
+          f.state = 'dropped';
+          f.droppedAt = now;
+          if (c) {
+            f.x = c.x;
+            f.z = c.z;
+            f.y = this.world.ground(c.x, c.z, c.body.y + 0.3);
+            c.flag = null;
+          }
+          f.carrier = null;
+          this.events.push({ type: 'flag', what: 'dropped', flag: f, actor: c });
+        } else {
+          f.x = c.x;
+          f.y = c.body.y;
+          f.z = c.z;
+        }
+      } else if (f.state === 'dropped' && now - f.droppedAt > 25) {
+        this.#flagHome(f);
+        this.events.push({ type: 'flag', what: 'returned', flag: f, actor: null });
+      }
+    }
+    for (const a of this.actors) {
+      if (!a.alive || a.team == null || a.riding) continue;
+      for (const f of this.flags) {
+        if (f.state === 'carried' || !near(a, f)) continue;
+        if (f.team !== a.team) {
+          f.state = 'carried';
+          f.carrier = a;
+          a.flag = f;
+          this.events.push({ type: 'flag', what: 'taken', flag: f, actor: a });
+        } else if (f.state === 'dropped') {
+          this.#flagHome(f);
+          this.events.push({ type: 'flag', what: 'returned', flag: f, actor: a });
+        } else if (f.state === 'home' && a.flag) {
+          const enemy = a.flag;
+          this.#flagHome(enemy);
+          this.teamScore[a.team]++;
+          a.captures = (a.captures || 0) + 1;
+          a.ult = Math.min(ULT_MAX, (a.ult ?? 0) + 30);
+          this.events.push({ type: 'flag', what: 'captured', flag: enemy, actor: a });
+        }
+      }
+    }
+  }
+
+  #flagHome(f) {
+    if (f.carrier) f.carrier.flag = null;
+    Object.assign(f, { state: 'home', carrier: null, x: f.home.x, y: f.home.y, z: f.home.z });
   }
 
   #updateAbilities(dt, now) {

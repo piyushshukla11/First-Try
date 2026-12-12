@@ -24,6 +24,7 @@ export const MODES = {
   ffa: { id: 'ffa', name: 'Free-for-all', short: 'FFA', teams: false, limits: [10, 20, 30], online: 25, unit: 'kills' },
   tdm: { id: 'tdm', name: 'Team deathmatch', short: 'TDM', teams: true, limits: [25, 40, 60], online: 50, unit: 'team kills' },
   dom: { id: 'dom', name: 'Domination', short: 'DOM', teams: true, limits: [100, 200, 300], online: 200, unit: 'points' },
+  ctf: { id: 'ctf', name: 'Capture the flag', short: 'CTF', teams: true, limits: [3, 5, 7], online: 3, unit: 'captures' },
 };
 export const isTeamMode = (mode) => !!MODES[mode]?.teams;
 export const TEAMS = [

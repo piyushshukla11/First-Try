@@ -722,6 +722,16 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       const mate = !sim.hostile(player, b);
       drawMarker(ctx, T, b.x, b.z, b.yaw, mate ? TEAMS[b.team]?.color || '#60a5fa' : '#ef4444', false);
     }
+    if (sim.mode === 'ctf' && S.mode !== 'explore') {
+      for (const f of sim.flags) {
+        if (world.floorOf(f.y + 0.1) !== L && !world.openSky) continue;
+        ctx.fillStyle = TEAMS[f.team].color;
+        ctx.font = `bold ${14 * dpr}px ui-sans-serif, system-ui`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚑', T.X(f.x), T.Y(f.z));
+      }
+    }
     if (sim.mode === 'dom' && S.mode !== 'explore') {
       for (const p of sim.points) {
         if (world.floorOf(p.y + 0.1) !== L) continue;
@@ -778,6 +788,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         pointNews(e.point.id, e.team, e.from);
         continue;
       }
+      if (e.type === 'flag') {
+        flagNews(e.what, e.flag.team, e.actor?.name ?? null, e.actor === player);
+        continue;
+      }
       if (e.type === 'shot') {
         if (e.shooter !== player && !e.quiet) {
           const src = e.from;
@@ -828,6 +842,82 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     if (S.feed.length > 6) S.feed.shift();
     S.notice = { text, t };
     audio.sfx(team != null && team === player.team ? 'pickup' : 'switch');
+  }
+
+  // Capture the flag: news in the feed and a sound (good news for your team sounds different)
+  function flagNews(what, flagTeam, name, you) {
+    const t = performance.now();
+    const fname = `${TEAMS[flagTeam].name} flag`;
+    const text = { taken: `${name} took the ${fname}`, dropped: `${name || 'The carrier'} dropped the ${fname}`, returned: name ? `${name} returned the ${fname}` : `The ${fname} went home`, captured: `${name} captured the ${fname}!` }[what];
+    S.feed.push({ t, killer: name || TEAMS[flagTeam].name, victim: text.replace(name || '', '').trim(), note: true, kt: what === 'taken' || what === 'captured' ? 1 - flagTeam : flagTeam });
+    if (S.feed.length > 6) S.feed.shift();
+    S.notice = { text: you && what === 'taken' ? `You have the ${fname}: bring it home!` : text, t };
+    const good = (flagTeam === player.team) === (what === 'returned');
+    audio.sfx(what === 'captured' ? (good ? 'kill' : 'death') : good ? 'pickup' : 'switch');
+  }
+
+  // flags: a pole and cloth in the team colour, a ring marking each base, a floating marker
+  const flagFx = (world.flagSpots?.() || []).map((p, i) => {
+    const col = TEAMS[i].color;
+    const flag = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.4, 8), new THREE.MeshStandardMaterial({ color: '#d4d4d4', metalness: 0.8, roughness: 0.3 }));
+    pole.position.y = 1.2;
+    const clothGeo = new THREE.PlaneGeometry(1.0, 0.62, 8, 2);
+    clothGeo.translate(0.5, 0, 0);
+    const cloth = new THREE.Mesh(clothGeo, new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide, roughness: 0.8 }));
+    cloth.position.y = 2.05;
+    flag.add(pole, cloth);
+    const base = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }));
+    base.position.set(p.x, p.y + 0.04, p.z);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 26, 10, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending }));
+    flag.visible = base.visible = beam.visible = false;
+    scene.add(flag, base, beam);
+    const el = document.createElement('div');
+    el.className = 'point-tag';
+    el.style.display = 'none';
+    overlay.appendChild(el);
+    return { flag, cloth, clothGeo, base, beam, el, col };
+  });
+  function updateFlags() {
+    const on = sim.mode === 'ctf' && sim.flags.length && S.mode !== 'explore' && S.view !== 'plan';
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const tt = performance.now() / 1000;
+    flagFx.forEach((fx, i) => {
+      const f = sim.flags[i];
+      fx.flag.visible = fx.base.visible = fx.beam.visible = !!on && !!f;
+      if (!on || !f) {
+        fx.el.style.display = 'none';
+        return;
+      }
+      const carried = f.state === 'carried' && f.carrier;
+      const hide = carried && f.carrier === player && S.view === 'fp';
+      fx.flag.visible = !hide;
+      if (carried) {
+        fx.flag.position.set(f.carrier.x - Math.sin(f.carrier.yaw) * -0.25, f.carrier.body.y + 0.2, f.carrier.z - Math.cos(f.carrier.yaw) * -0.25);
+        fx.flag.rotation.y = f.carrier.yaw + Math.PI / 2;
+      } else {
+        fx.flag.position.set(f.x, f.y, f.z);
+        fx.flag.rotation.y = tt * 0.6;
+      }
+      // the cloth ripples
+      const pos = fx.clothGeo.attributes.position;
+      for (let k = 0; k < pos.count; k++) pos.setZ(k, Math.sin(pos.getX(k) * 5 - tt * 7) * 0.07 * pos.getX(k));
+      pos.needsUpdate = true;
+      fx.beam.position.set(f.x, f.y + 13, f.z);
+      fx.beam.visible = f.state !== 'home' || true;
+      const sp = S.view === 'fp' && !hide ? project(f.x, f.y + 2.9, f.z, w, h) : null;
+      if (!sp) {
+        fx.el.style.display = 'none';
+        return;
+      }
+      const d = Math.hypot(f.x - player.x, f.z - player.z);
+      fx.el.style.display = 'block';
+      fx.el.style.color = fx.col;
+      fx.el.style.borderColor = fx.col;
+      fx.el.textContent = `⚑ ${f.state === 'home' ? '' : f.state === 'carried' ? 'TAKEN ' : 'DROPPED '}${d > 6 ? `${Math.round(d)} m` : ''}`.trim();
+      fx.el.style.transform = `translate(-50%, -100%) translate(${sp[0].toFixed(1)}px, ${sp[1].toFixed(1)}px)`;
+    });
   }
 
   // Domination markers: a coloured ring and a light beam over each point, and a floating letter
@@ -1028,6 +1118,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
           cooldown: (def.cooldown || 1) + (def.duration || 0),
         };
       }),
+      flags: sim.mode === 'ctf' ? sim.flags.map((f) => ({ team: f.team, state: f.state, carrier: f.carrier?.name ?? null, you: f.carrier === player })) : null,
       points: sim.mode === 'dom' ? sim.points.map((p) => ({ id: p.id, owner: p.owner, prog: p.prog, contested: !!(p.contested ?? (p.n && p.n[0] && p.n[1])), here: player.alive && Math.hypot(player.x - p.x, player.z - p.z) < p.r && Math.abs(player.body.y - p.y) < 2 })) : null,
       grenade: { name: GRENADES[arms.grenade].name, kind: arms.grenade, count: arms.grenades },
       loadout: { primary: arms.ids[0], grenade: arms.grenade, next: nextLoadout },
@@ -1133,6 +1224,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         player.team = m.team ?? null;
         sim.mode = m.mode || 'ffa';
         sim.points = sim.mode === 'dom' && world.domPoints ? world.domPoints().map((p) => ({ ...p, owner: null, prog: 0, n: [0, 0] })) : [];
+        sim.resetFlags();
         S.room = m.room;
         S.netStatus = 'online';
         respawnAt(m.spawn);
@@ -1202,6 +1294,16 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       if (!S.vote) S.myVote = null;
       const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
       const tdm = isTeamMode(m.m.mode);
+      if (m.m.flags && sim.flags.length === m.m.flags.length) {
+        player.flag = null;
+        for (const p of proxies.values()) p.flag = null;
+        m.m.flags.forEach(([state, x, y, z, cid], i) => {
+          const f = sim.flags[i];
+          const carrier = cid == null ? null : cid === myId ? player : proxies.get(cid) || null;
+          Object.assign(f, { state, x, y, z, carrier });
+          if (carrier) carrier.flag = f;
+        });
+      }
       if (m.m.pts && sim.points.length === m.m.pts.length) {
         m.m.pts.forEach(([owner, prog, contested], i) => Object.assign(sim.points[i], { owner: owner >= 0 ? owner : null, prog, contested: !!contested }));
       }
@@ -1308,6 +1410,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       } else if (e.k === 'teamswitch') {
         S.feed.push({ t, killer: e.name, victim: `joined ${TEAMS[e.team]?.name || ''}`, note: true, kt: e.team });
         if (S.feed.length > 6) S.feed.shift();
+      } else if (e.k === 'flag') {
+        flagNews(e.what, e.team, e.name, e.by === myId);
       } else if (e.k === 'pt') {
         pointNews(e.id, e.team, e.from);
       } else if (e.k === 'kb' && e.to === myId && player.alive) {
@@ -1488,6 +1592,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     afx.update(dt);
     updateGrenades();
     updatePoints();
+    updateFlags();
     S.hudT -= dt;
     if (S.hudT <= 0) {
       S.hudT = 0.1;
@@ -1647,7 +1752,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
-      for (const el of [...labelPool, ...tagPool, ...pointFx.map((f) => f.el)]) el.remove();
+      for (const el of [...labelPool, ...tagPool, ...pointFx.map((f) => f.el), ...flagFx.map((f) => f.el)]) el.remove();
     },
   };
 }

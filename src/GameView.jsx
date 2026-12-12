@@ -476,6 +476,16 @@ export default function GameView({ view, setView, onReady }) {
               </span>
               <span className="sep" />
               <span className="muted small">FIRST TO {h.match.limit}</span>
+              {h.flags && (
+                <>
+                  <span className="sep" />
+                  {h.flags.map((f) => (
+                    <span key={f.team} className={`flagbadge team-${f.team} ${f.state}`} title={f.state === 'carried' ? `${f.carrier} has it` : f.state}>
+                      ⚑ <span className="small">{f.state === 'home' ? 'home' : f.state === 'carried' ? (f.you ? 'YOU' : f.carrier) : 'dropped'}</span>
+                    </span>
+                  ))}
+                </>
+              )}
               {h.points && (
                 <>
                   <span className="sep" />

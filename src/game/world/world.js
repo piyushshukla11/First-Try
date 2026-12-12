@@ -100,6 +100,14 @@ export class World extends BaseWorld {
     ].map((p) => ({ ...p, ...this.nearestFree(p.level, p.x, p.z), y: p.level * STOREY, r: 4.5 }));
   }
 
+  // Capture the flag: Red's base in the west wing (floor 2), Blue's in the east wing (floor 8)
+  flagSpots() {
+    return [
+      { level: 1, x: -26, z: 0 },
+      { level: 7, x: 26, z: 0 },
+    ].map((p) => ({ ...p, ...this.nearestFree(p.level, p.x, p.z), y: p.level * STOREY }));
+  }
+
   crateSpots(L) {
     return { count: 6, types: ['corridor', 'lobby', 'roof'] };
   }

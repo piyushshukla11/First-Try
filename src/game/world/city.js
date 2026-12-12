@@ -167,6 +167,14 @@ export class CityWorld extends BaseWorld {
     ].map((p) => ({ ...p, y: 0 }));
   }
 
+  // Capture the flag: Red's base at the west end of the avenue, Blue's at the east end
+  flagSpots() {
+    return [
+      { level: 0, x: -53, z: 0.5, y: 0 },
+      { level: 0, x: 53, z: -0.5, y: 0 },
+    ].map((p) => ({ ...p, ...this.nearestFree(0, p.x, p.z) }));
+  }
+
   crateSpots(L) {
     return L === 0 ? { count: 14, types: ['street', 'plaza', 'yard', 'park'], spacing: 14 } : { count: 5, types: ['roof'], spacing: 8 };
   }

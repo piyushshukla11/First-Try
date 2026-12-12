@@ -337,6 +337,7 @@ class Room {
         // new match: reset scores, respawn everyone
         sim.teamScore = [0, 0];
         for (const p of sim.points) Object.assign(p, { owner: null, prog: 0, n: [0, 0] });
+        sim.resetFlags();
         this.matchNo++;
         for (const a of sim.actors) {
           a.kills = 0;
@@ -354,6 +355,7 @@ class Room {
       else if (e.type === 'respawn') this.events.push({ k: 'respawn', id: e.actor.id, ...this.spawnMsg(e.actor) });
       else if (e.type === 'ability' && !e.replica) this.events.push({ k: 'ab', by: e.actor.id, id: e.id, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), yaw: r2(e.at.yaw ?? 0) });
       else if (e.type === 'grenade' && !e.replica) this.events.push({ k: 'gren', by: e.actor.id, kind: e.kind, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), vx: r2(e.vel.x), vy: r2(e.vel.y), vz: r2(e.vel.z) });
+      else if (e.type === 'flag') this.events.push({ k: 'flag', what: e.what, team: e.flag.team, by: e.actor?.id ?? null, name: e.actor?.name ?? null });
       else if (e.type === 'point') this.events.push({ k: 'pt', id: e.point.id, team: e.team ?? null, from: e.from ?? null });
       else if (e.type === 'knock') this.events.push({ k: 'kb', to: e.target.id, vx: r2(e.vx), vz: r2(e.vz), vy: r2(e.vy) });
     }
@@ -388,7 +390,7 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const m = { host: this.hostId, bots: this.botCount, vote: this.vote ? { options: this.vote.options, counts: this.voteCounts() } : null, mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const m = { host: this.hostId, bots: this.botCount, vote: this.vote ? { options: this.vote.options, counts: this.voteCounts() } : null, mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), flags: sim.flags.map((f) => [f.state, r2(f.x), r2(f.y), r2(f.z), f.carrier?.id ?? null]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
     const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);

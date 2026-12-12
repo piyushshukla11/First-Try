@@ -285,13 +285,19 @@ export class BotBrain {
       return;
     }
     a.crouch = false;
+    if (g.flags.length && now - (this.ctfAt ?? 0) > 3.5 && !this.onStairs() && !(this.step?.stair)) {
+      this.route = [];
+      this.step = null;
+    }
     if (!this.step && !this.route.length && this.onStairs()) this.route = this.stairEscape();
     if (this.lastSeen && now - this.lastSeenAt < 3 && now - this.lastSeenAt > 0.8 && Math.random() < dt * 0.6) {
       const ls = this.lastSeen;
       if (ls.level === this.level) this.throwAt('frag', ls.x, ls.level * STOREY, ls.z, now);
     }
     if (!this.step && !this.route.length) {
-      if (this.lastSeen && now - this.lastSeenAt < 7) {
+      if (g.flags.length && !(this.lastSeen && now - this.lastSeenAt < 2)) {
+        this.wander(); // capture the flag: the objective comes first
+      } else if (this.lastSeen && now - this.lastSeenAt < 7) {
         this.planRoute(this.lastSeen.level, this.lastSeen.x, this.lastSeen.z);
         this.lastSeen = null;
       } else if (this.target && this.target.alive && (active(a, 'xray', now) || g.spottedFor(a, this.target, now))) {
@@ -372,6 +378,25 @@ export class BotBrain {
 
   wander() {
     const { world } = this.g;
+    // Capture the flag: carry it home, chase whoever has ours, return ours, attack, or guard
+    const flags = this.g.flags;
+    if (flags.length && this.a.team != null) {
+      const mine = flags[this.a.team];
+      const theirs = flags[1 - this.a.team];
+      const go = (p, spread = 0) => {
+        const L = world.floorOf(p.y + 0.3);
+        const ang = Math.random() * Math.PI * 2;
+        const q = world.nearestFree(L, p.x + Math.cos(ang) * spread, p.z + Math.sin(ang) * spread);
+        this.planRoute(L, q.x, q.z);
+        this.ctfAt = this.g.now;
+      };
+      if (this.a.flag) return go(mine.home);
+      if (mine.state === 'carried') return go(mine); // chase the carrier
+      if (mine.state === 'dropped') return go(mine);
+      const attacker = this.a.id % 3 !== 0 || Math.random() < 0.2;
+      if (attacker) return go(theirs);
+      return go(mine.home, 6);
+    }
     // Domination: go for points your team doesn't hold (mostly), or guard one it does
     const pts = this.g.points;
     if (pts.length && this.a.team != null && Math.random() < 0.85) {
@@ -435,8 +460,16 @@ export class BotBrain {
     if (active(a, 'blind', now)) return; // flashed: no shooting
     const bx = a.x;
     const bz = a.z;
-    this.move(vx, vz, dt);
-    if (Math.hypot(a.x - bx, a.z - bz) < 0.3 * STRAFE * dt) this.strafeDir *= -1;
+    // capture the flag: carriers and attackers keep moving on the objective, shooting as they go
+    const push = g.flags.length && (a.flag || a.id % 3 !== 0) && !a.crouch;
+    if (push && !this.step && !this.route.length && now - (this.ctfAt ?? 0) > 1) this.wander();
+    if (push && (this.step || this.route.length)) {
+      if (!this.step) this.nextStep();
+      this.followStep(dt, RUN * 0.85 * fast);
+    } else {
+      this.move(vx, vz, dt);
+      if (Math.hypot(a.x - bx, a.z - bz) < 0.3 * STRAFE * dt) this.strafeDir *= -1;
+    }
     // shoot after a short reaction time, in bursts
     if (now - this.spottedAt < (w.scope ? 0.8 : 0.4)) return;
     if (Math.abs(angleDiff(want, a.yaw)) > (w.scope ? 0.06 : 0.15)) return;
@@ -448,8 +481,10 @@ export class BotBrain {
       this.burst = 0;
       a.fireReadyAt = now + Math.max(w.interval, 0.45) + Math.random() * 0.6;
     } else a.fireReadyAt = now + w.interval * 1.3;
-    this.route = [];
-    this.step = null;
+    if (!push) {
+      this.route = [];
+      this.step = null;
+    }
   }
 
   checkStuck(dt, fighting) {
