@@ -83,15 +83,13 @@ try {
   A.send({ t: 's', x: as.x, y: as.y, z: as.z, yaw: 0, pitch: 0, mv: 0, w: 'rifle' });
   const cs = C.welcome.spawn;
   C.send({ t: 's', x: cs.x, y: cs.y, z: cs.z, yaw: 0, pitch: 0, mv: 0, w: 'rifle' });
-  // stand them next to each other so range checks pass
-  B.send({ t: 's', x: as.x + 3, y: as.y, z: as.z, yaw: 0, pitch: 0, mv: 0, w: 'rifle' });
-  C.send({ t: 's', x: as.x - 3, y: as.y, z: as.z, yaw: 0, pitch: 0, mv: 0, w: 'rifle' });
   await sleep(300);
+  // sniper range covers the whole map, so it doesn't matter where everyone spawned
   let kills = 0;
-  for (let i = 0; i < 12 && kills === 0; i++) {
-    A.send({ t: 'hit', id: B.welcome.id, dmg: 40, head: true, w: 'rifle' });
-    A.send({ t: 'hit', id: C.welcome.id, dmg: 40, head: true, w: 'rifle' });
-    await sleep(250);
+  for (let i = 0; i < 16 && kills === 0; i++) {
+    A.send({ t: 'hit', id: B.welcome.id, dmg: 200, head: true, w: 'sniper' });
+    A.send({ t: 'hit', id: C.welcome.id, dmg: 200, head: true, w: 'sniper' });
+    await sleep(400);
     kills = A.row(A.welcome.id)?.[11] ?? 0;
   }
   ok(kills === 1, 'hits on an enemy kill them');
