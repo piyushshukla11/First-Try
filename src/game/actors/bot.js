@@ -285,9 +285,11 @@ export class BotBrain {
       return;
     }
     a.crouch = false;
-    if (g.flags.length && now - (this.ctfAt ?? 0) > 3.5 && !this.onStairs() && !(this.step?.stair)) {
+    // objectives that move (flags, the Hunter): re-plan every few seconds
+    if ((g.flags.length || g.mode === 'hunt') && now - (this.ctfAt ?? 0) > 3.5 && !this.onStairs() && !(this.step?.stair)) {
       this.route = [];
       this.step = null;
+      if (g.mode === 'hunt') this.ctfAt = now; // (patrols don't set it themselves)
     }
     if (!this.step && !this.route.length && this.onStairs()) this.route = this.stairEscape();
     if (this.lastSeen && now - this.lastSeenAt < 3 && now - this.lastSeenAt > 0.8 && Math.random() < dt * 0.6) {
@@ -397,6 +399,25 @@ export class BotBrain {
       if (attacker) return go(theirs);
       return go(mine.home, 6);
     }
+    // Hunt: prey close in on the Hunter (whose spot everyone knows); the Hunter heads for the
+    // nearest prey it knows of, or roams
+    const g = this.g;
+    const me = this.a;
+    if (g.mode === 'hunt' && g.hunter && g.now - (this.stuckAt ?? -99) > 5 && Math.random() < (me === g.hunter ? 0.8 : 0.6)) {
+      const prey = me === g.hunter ? g.actors.filter((o) => o !== me && o.alive && g.spottedFor(me, o)) : [];
+      const t = me === g.hunter ? prey.sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z))[0] : g.hunter.alive ? g.hunter : null;
+      if (t) {
+        const L = world.floorOf(t.body.y + 0.3);
+        // close in from all sides (not all up the same stair): a spot a few metres off, on any level
+        const ang = Math.random() * Math.PI * 2;
+        const d = me === g.hunter ? 2 : 3 + Math.random() * 7;
+        const LL = me === g.hunter || Math.random() < 0.6 ? L : Math.floor(Math.random() * world.levels);
+        const q = world.nearestFree(LL, t.x + Math.cos(ang) * d, t.z + Math.sin(ang) * d);
+        this.planRoute(LL, q.x, q.z);
+        this.ctfAt = g.now - Math.random() * 2;
+        return;
+      }
+    }
     // Domination: go for points your team doesn't hold (mostly), or guard one it does
     const pts = this.g.points;
     if (pts.length && this.a.team != null && Math.random() < 0.85) {
@@ -498,6 +519,17 @@ export class BotBrain {
     if (!fighting && this.step && this.step.kind !== 'lift' && moved < 0.3) {
       this.route = [];
       this.step = null;
+      this.stuckAt = this.g.now; // the next plan goes somewhere else for a bit
+      // head to head with another fighter (say at the top of a stair, both after the same spot):
+      // one of the two steps aside so the other gets past
+      const other = this.g.actors.find((o) => o !== this.a && o.alive && Math.abs(o.body.y - this.a.body.y) < 1.5 && Math.hypot(o.x - this.a.x, o.z - this.a.z) < 0.9);
+      if (other && this.a.id > other.id && !this.onStairs()) {
+        const L = this.level;
+        const ang = Math.atan2(this.a.z - other.z, this.a.x - other.x) + (Math.random() - 0.5) * 1.6;
+        const p = this.g.world.nearestFree(L, this.a.x + Math.cos(ang) * 2, this.a.z + Math.sin(ang) * 2);
+        this.planRoute(L, p.x, p.z);
+        return;
+      }
       // a stair walk that stalled: put the bot back on the floor it is on
       const L = this.level;
       if (Math.abs(this.a.body.y - L * STOREY) > 0.05 && !this.onStairs()) {

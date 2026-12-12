@@ -7,7 +7,7 @@ import { GameSim } from '../src/game/sim.js';
 
 const [argMap, argMode] = process.argv.slice(2);
 const runs = [];
-for (const m of argMap ? [argMap] : MAP_IDS) for (const mode of argMode ? [argMode] : ['ffa', 'tdm', 'dom', 'ctf']) runs.push([m, mode]);
+for (const m of argMap ? [argMap] : MAP_IDS) for (const mode of argMode ? [argMode] : ['ffa', 'tdm', 'dom', 'ctf', 'hunt']) runs.push([m, mode]);
 let totalFails = 0;
 for (const [mapId, mode] of runs) totalFails += run(mapId, mode);
 console.log(totalFails ? `${totalFails} FAILURE(S)` : 'sim: all checks passed');
@@ -27,6 +27,10 @@ const sim = new GameSim(world, nav);
 sim.setBattle(true, 8, { mode });
 sim.player.alive = false; // spectate: bots fight each other
 sim.player.respawnAt = Infinity;
+if (mode === 'hunt' && sim.hunter === sim.player) sim.makeHunter(sim.bots[0]);
+let hunters = 0;
+let preyKills = 0;
+let badHp = 0;
 
 const dt = 1 / 30;
 const SECONDS = 240;
@@ -37,6 +41,7 @@ let insideWall = 0;
 let outside = 0;
 let floorChanges = 0;
 let kills = 0;
+let scored = 0; // kills by someone else (blowing yourself up doesn't score)
 let shots = 0;
 let friendly = 0;
 let captures = 0;
@@ -50,12 +55,16 @@ for (let k = 0; k < SECONDS / dt; k++) {
   for (const e of sim.drainEvents()) {
     if (e.type === 'kill') {
       kills++;
-      if (mode !== 'ffa' && e.attacker && e.attacker !== e.target && e.attacker.team === e.target.team) friendly++;
+      if (e.attacker && e.attacker !== e.target) scored++;
+      if (mode === 'hunt' && e.attacker && e.attacker !== e.target && e.attacker !== sim.hunter && e.target !== sim.hunter) preyKills++;
+      if (mode !== 'ffa' && mode !== 'hunt' && e.attacker && e.attacker !== e.target && e.attacker.team === e.target.team) friendly++;
     }
     if (e.type === 'shot') shots++;
+    if (e.type === 'hunter') hunters++;
     if (e.type === 'point' && e.team != null) captures++;
     if (e.type === 'flag') flagEvents[e.what] = (flagEvents[e.what] || 0) + 1;
   }
+  if (mode === 'hunt') for (const a of sim.actors) if (a.alive && a.health > sim.maxHp(a) + 0.01) badHp++;
   for (const b of sim.bots) {
     if (!b.alive) {
       track.get(b).t = sim.now;
@@ -101,13 +110,14 @@ for (const b of sim.bots) console.log(`  ${b.name.padEnd(7)} ${b.team == null ? 
 if (mode === 'tdm') console.log(`team score: red ${sim.teamScore[0]} · blue ${sim.teamScore[1]}  friendly kills: ${friendly}`);
 
 let fails = 0;
-if (allLevels.size < world.levels) (fails++, console.log('FAIL: bots did not reach every level'));
+// (Hunt pulls everyone to wherever the Hunter is, so allow it to miss one storey)
+if (allLevels.size < world.levels - (mode === 'hunt' && world.levels > 2 ? 1 : 0)) (fails++, console.log('FAIL: bots did not reach every level'));
 if (stuckEvents > 2) (fails++, console.log('FAIL: bots got stuck'));
 if (insideWall > 0) (fails++, console.log('FAIL: bots inside walls'));
 if (outside > 0) (fails++, console.log('FAIL: bots left the building'));
 if (kills === 0) (fails++, console.log('FAIL: no fights happened'));
 if (friendly > 0) (fails++, console.log('FAIL: teammates killed each other'));
-if (mode === 'tdm' && sim.teamScore[0] + sim.teamScore[1] !== kills) (fails++, console.log('FAIL: team score does not add up'));
+if (mode === 'tdm' && sim.teamScore[0] + sim.teamScore[1] !== scored) (fails++, console.log('FAIL: team score does not add up'));
 if (mode === 'dom') {
   console.log(`points: ${sim.points.map((p) => `${p.id}=${p.owner == null ? '-' : ['red', 'blue'][p.owner]}`).join(' ')}  score red ${sim.teamScore[0]} · blue ${sim.teamScore[1]}  captures: ${captures}`);
   if (captures < 3) (fails++, console.log('FAIL: bots did not fight over the points'));
@@ -118,6 +128,12 @@ if (mode === 'ctf') {
   if (!flagEvents.taken) (fails++, console.log('FAIL: nobody took a flag'));
   if (!(sim.teamScore[0] + sim.teamScore[1] > 0) && !flagEvents.returned) (fails++, console.log('FAIL: flags were never captured or returned'));
 }
-if (mode !== 'ffa' && Math.abs(sim.bots.filter((b) => b.team === 0).length - sim.bots.filter((b) => b.team === 1).length) > 1) (fails++, console.log('FAIL: teams are unbalanced'));
+if (mode === 'hunt') {
+  console.log(`hunter changes: ${hunters}  prey-on-prey kills: ${preyKills}  hunter now: ${sim.hunter?.name} (${sim.hunter?.health.toFixed(0)} HP)`);
+  if (hunters < 3) (fails++, console.log('FAIL: the Hunter role did not change hands'));
+  if (preyKills > 0) (fails++, console.log('FAIL: prey killed each other'));
+  if (badHp > 0) (fails++, console.log('FAIL: health above the maximum'));
+}
+if (mode !== 'ffa' && mode !== 'hunt' && Math.abs(sim.bots.filter((b) => b.team === 0).length - sim.bots.filter((b) => b.team === 1).length) > 1) (fails++, console.log('FAIL: teams are unbalanced'));
 return fails;
 }

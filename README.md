@@ -78,6 +78,14 @@ visit after that takes about a minute to wake up.
 - Bots plan across separate rooftops: a breadth-first search over (storey, area) nodes picks which
   stairs to take (down one building, across the street, up another).
 
+## Hunt
+
+One fighter is the Hunter: 200 health, a full ultimate, a red beam over their head and always shown
+to everyone (they can't cloak). Every 9 s the Hunter's senses reveal prey within 38 m for 3 s.
+Prey can't hurt each other; only kills by or of the Hunter count. Whoever kills the Hunter becomes
+the next one (if the Hunter dies to nobody, or leaves, someone is picked at random). First to 12
+online; 8/12/20 offline.
+
 ## Capture the flag
 
 - Red's flag is at the west base, Blue's at the east (city: the two ends of the avenue; tower: west wing

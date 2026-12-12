@@ -183,6 +183,15 @@ try {
   ok(D.welcome?.mode === 'dom' && D.welcome?.team != null && D.last?.m?.pts?.length === 3 && D.last?.m?.limit === 200, 'a Domination room sends three capture points and a 200-point limit');
   D.ws.close();
 
+  // a Hunt room: someone is always the Hunter, and the Hunter has more health
+  const H = client({ room: 'hunttest', name: 'Hotel', bots: 3, map: 'tower', mode: 'hunt' });
+  await H.ready;
+  await H.until(() => H.welcome && H.last?.m?.hunter != null);
+  const hid = H.last?.m?.hunter;
+  ok(H.welcome?.mode === 'hunt' && H.welcome?.team == null && H.last?.m?.limit === 12 && H.row(hid), 'a Hunt room names a Hunter (one of the fighters) and plays to 12');
+  ok(H.last.a.some((r) => r[7] > 100), 'the Hunter has more than 100 health');
+  H.ws.close();
+
   for (const c of [A2, B, C]) c.ws.close();
 
   // end of a match: a vote on what's next; the most votes wins (a short-match server for this)

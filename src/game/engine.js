@@ -678,8 +678,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         if (!p) continue;
         const el = tagPool[t++];
         const mate = !sim.hostile(player, b);
-        const col = sim.teams && b.team != null ? TEAMS[b.team].soft : null;
-        const html = `<span${col ? ` style="color:${col}"` : ''}>${mate ? '◆ ' : ''}${b.name}</span><i style="width:${Math.max(0, b.health).toFixed(0)}%${col ? `;background:${col}` : ''}"></i>`;
+        const hunter = sim.mode === 'hunt' && b === sim.hunter;
+        const col = hunter ? '#f87171' : sim.teams && b.team != null ? TEAMS[b.team].soft : null;
+        const hp = (Math.max(0, b.health) / sim.maxHp(b)) * 100;
+        const html = `<span${col ? ` style="color:${col}"` : ''}>${hunter ? '☠ ' : mate ? '◆ ' : ''}${b.name}</span><i style="width:${hp.toFixed(0)}%${col ? `;background:${col}` : ''}"></i>`;
         if (el.dataset.h !== html) {
           el.innerHTML = html;
           el.dataset.h = html;
@@ -804,6 +806,16 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         creditObjective('point', e.team, e.point);
         continue;
       }
+      if (e.type === 'hunter') {
+        hunterNews(e.actor, e.prev);
+        continue;
+      }
+      if (e.type === 'sense') {
+        // the Hunter's senses: a sonar ring; if it's you, a ping as nearby prey light up
+        afx.ring('sense', { x: e.actor.x, y: e.actor.body.y, z: e.actor.z }, 12, 0.9);
+        if (e.actor === player) audio.sfx('switch');
+        continue;
+      }
       if (e.type === 'flag') {
         flagNews(e.what, e.flag.team, e.actor?.name ?? null, e.actor === player);
         if (e.what === 'captured' && e.actor === player) creditObjective('flag', player.team);
@@ -875,6 +887,36 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     S.notice = { text: you && what === 'taken' ? `You have the ${fname}: bring it home!` : text, t };
     const good = (flagTeam === player.team) === (what === 'returned');
     audio.sfx(what === 'captured' ? (good ? 'kill' : 'death') : good ? 'pickup' : 'switch');
+  }
+
+  // Hunt: who the Hunter is now
+  function hunterNews(who, prev) {
+    if (!who) return;
+    const t = performance.now();
+    const you = who === player;
+    S.feed.push({ t, killer: you ? 'You' : who.name, victim: 'became the Hunter', note: true, hunt: true });
+    if (S.feed.length > 6) S.feed.shift();
+    S.notice = { text: you ? 'You are the Hunter: everyone is after you' : prev === player ? `${who.name} is the Hunter now` : `${who.name} is the Hunter: take them down`, t };
+    audio.sfx(you ? 'pickup' : 'switch');
+  }
+
+  // Hunt: a red beam and a ring follow the Hunter so everyone can find them
+  const huntFx = (() => {
+    const col = '#ef4444';
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 24, 10, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.9, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }));
+    beam.visible = ring.visible = false;
+    scene.add(beam, ring);
+    return { beam, ring };
+  })();
+  function updateHunt() {
+    const h = sim.mode === 'hunt' && S.mode !== 'explore' && S.view !== 'plan' ? sim.hunter : null;
+    const on = !!h && h.alive && !(h === player && S.view === 'fp');
+    huntFx.beam.visible = huntFx.ring.visible = on;
+    if (!on) return;
+    huntFx.beam.position.set(h.x, h.body.y + 14, h.z);
+    huntFx.ring.position.set(h.x, h.body.y + 0.05, h.z);
+    huntFx.ring.scale.setScalar(1 + 0.12 * Math.sin(performance.now() / 180));
   }
 
   // flags: a pole and cloth in the team colour, a ring marking each base, a floating marker
@@ -1102,6 +1144,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       crosshair: settings.crosshair,
       xrayLook: S.xrayLook,
       health: Math.ceil(player.health),
+      maxHealth: sim.maxHp(player),
+      hunt: sim.mode === 'hunt' && sim.hunter ? { name: sim.hunter.name, you: sim.hunter === player, alive: sim.hunter.alive, dist: Math.round(Math.hypot(sim.hunter.x - player.x, sim.hunter.z - player.z)), hp: Math.ceil(sim.hunter.health) } : null,
       weapon: {
         id: arms.cur,
         name: arms.w.name,
@@ -1161,7 +1205,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       chat: S.chat.map((c) => ({ ...c, age: tnow - c.t })),
       result: S.result ? { gained: S.result.gained, before: S.result.before, after: S.result.after } : null,
       tally: S.tally ? { kills: S.tally.kills, streak: S.tally.streak, xp: S.tally.xp } : null,
-      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.teams ? a.team ?? null : null, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
+      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.teams ? a.team ?? null : null, hunter: sim.mode === 'hunt' && a === sim.hunter, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
       stats: settings.stats ? { fps: S.fps || 0, ping: net ? S.ping ?? null : null, calls: renderer.info.render.calls, quality: settings.quality } : null,
       notice: S.notice && tnow - S.notice.t < 4000 ? S.notice.text : null,
       crouch: !!player.crouch,
@@ -1330,6 +1374,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
           if (carrier) carrier.flag = f;
         });
       }
+      if (m.m.mode === 'hunt') sim.hunter = m.m.hunter == null ? null : m.m.hunter === myId ? player : proxies.get(m.m.hunter) || null;
       if (m.m.pts && sim.points.length === m.m.pts.length) {
         m.m.pts.forEach(([owner, prog, contested], i) => Object.assign(sim.points[i], { owner: owner >= 0 ? owner : null, prog, contested: !!contested }));
       }
@@ -1443,6 +1488,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       } else if (e.k === 'teamswitch') {
         S.feed.push({ t, killer: e.name, victim: `joined ${TEAMS[e.team]?.name || ''}`, note: true, kt: e.team });
         if (S.feed.length > 6) S.feed.shift();
+      } else if (e.k === 'hunter') {
+        sim.hunter = e.id === myId ? player : proxies.get(e.id) || null;
+        hunterNews(sim.hunter, e.prev === myId ? player : proxies.get(e.prev) || null);
       } else if (e.k === 'flag') {
         flagNews(e.what, e.team, e.name, e.by === myId);
         if (e.what === 'captured' && e.by === myId) creditObjective('flag', player.team);
@@ -1705,6 +1753,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     updateGrenades();
     updatePoints();
     updateFlags();
+    updateHunt();
     S.hudT -= dt;
     if (S.hudT <= 0) {
       S.hudT = 0.1;

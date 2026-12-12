@@ -11,6 +11,7 @@ const RING_COLORS = {
   overwatch: '#fde68a',
   'decoy-pop': '#5eead4',
   blinkfx: '#c4b5fd',
+  sense: '#ef4444',
 };
 
 export function createAbilityFx(scene) {

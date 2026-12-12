@@ -329,3 +329,13 @@ td.ping { font-size: 11px; padding-left: 10px; }
 .padhelp { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
 .resetkeys { align-self: flex-start; margin-top: 6px; padding: 5px 10px; border-radius: 7px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.15); color: #e5e7eb; cursor: pointer; font-size: 12px; }
 .herostats td { white-space: nowrap; }
+
+/* Hunt */
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 1 30%; padding: 7px 6px; }
+.modeblurb { margin-top: 6px; line-height: 1.35; }
+.hpbar i.boost { background: linear-gradient(90deg, #f87171, #fecaca); }
+.huntbadge { color: #fca5a5; font-weight: 600; letter-spacing: 0.02em; }
+.huntbadge.you { color: #fff; background: #b91c1c; padding: 1px 8px; border-radius: 6px; animation: huntpulse 1.4s ease-in-out infinite; }
+@keyframes huntpulse { 50% { background: #ef4444; } }
+.hunt-mark { color: #f87171; }

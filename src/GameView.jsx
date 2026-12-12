@@ -179,13 +179,16 @@ function MapPicker({ value, onChange }) {
 
 function ModePicker({ value, onChange }) {
   return (
-    <div className="seg">
-      {Object.values(MODES).map((m) => (
-        <button key={m.id} className={value === m.id ? 'on' : ''} onClick={() => onChange(m.id)}>
-          {m.name}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="seg wrap">
+        {Object.values(MODES).map((m) => (
+          <button key={m.id} className={value === m.id ? 'on' : ''} onClick={() => onChange(m.id)} title={m.blurb}>
+            {m.name}
+          </button>
+        ))}
+      </div>
+      <div className="muted small modeblurb">{MODES[value]?.blurb}</div>
+    </>
   );
 }
 
@@ -705,6 +708,14 @@ export default function GameView({ view, setView, onReady }) {
                   </span>
                 </>
               )}
+              {h.hunt && (
+                <>
+                  <span className="sep" />
+                  <span className={`huntbadge ${h.hunt.you ? 'you' : ''}`}>
+                    ☠ {h.hunt.you ? 'YOU ARE THE HUNTER' : <>HUNTER <b>{h.hunt.name}</b> <span className="small mono">{h.hunt.alive ? `${h.hunt.dist} m · ${h.hunt.hp} HP` : 'down'}</span></>}
+                  </span>
+                </>
+              )}
               <span className="sep" />
               <span className="small">
                 K <b className="mono">{h.board.find((r) => r.you)?.k ?? 0}</b> · D <b className="mono">{h.board.find((r) => r.you)?.d ?? 0}</b>
@@ -771,7 +782,7 @@ export default function GameView({ view, setView, onReady }) {
               <div className="panel health">
                 <span className="hpnum mono">{h.health}</span>
                 <div className="hpbar">
-                  <i style={{ width: `${h.health}%` }} className={h.health < 35 ? 'low' : ''} />
+                  <i style={{ width: `${(h.health / (h.maxHealth || 100)) * 100}%` }} className={`${h.health < 35 ? 'low' : ''} ${h.maxHealth > 100 ? 'boost' : ''}`} />
                 </div>
               </div>
             )}
@@ -874,7 +885,10 @@ export default function GameView({ view, setView, onReady }) {
                 <tbody>
                   {h.board.map((r) => (
                     <tr key={r.name} className={r.you ? 'you' : ''}>
-                      <td>{r.name}</td>
+                      <td>
+                        {r.hunter ? <span className="hunt-mark">☠ </span> : null}
+                        {r.name}
+                      </td>
                       <td className="mono">{r.k}</td>
                       <td className="mono muted">{r.d}</td>
                       <td className="mono muted ping">{r.ping != null ? `${r.ping} ms` : ''}</td>
@@ -914,7 +928,10 @@ export default function GameView({ view, setView, onReady }) {
                     {h.board.map((r, i) => (
                       <tr key={r.name} className={r.you ? 'you' : ''}>
                         <td className="mono muted">{i + 1}</td>
-                        <td>{r.name}</td>
+                        <td>
+                          {r.hunter ? <span className="hunt-mark">☠ </span> : null}
+                          {r.name}
+                        </td>
                         <td className="mono">{r.k}</td>
                         <td className="mono muted">{r.d}</td>
                       </tr>

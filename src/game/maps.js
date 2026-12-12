@@ -21,10 +21,11 @@ export const MAPS = {
 };
 export const MAP_IDS = Object.keys(MAPS);
 export const MODES = {
-  ffa: { id: 'ffa', name: 'Free-for-all', short: 'FFA', teams: false, limits: [10, 20, 30], online: 25, unit: 'kills' },
-  tdm: { id: 'tdm', name: 'Team deathmatch', short: 'TDM', teams: true, limits: [25, 40, 60], online: 50, unit: 'team kills' },
-  dom: { id: 'dom', name: 'Domination', short: 'DOM', teams: true, limits: [100, 200, 300], online: 200, unit: 'points' },
-  ctf: { id: 'ctf', name: 'Capture the flag', short: 'CTF', teams: true, limits: [3, 5, 7], online: 3, unit: 'captures' },
+  ffa: { id: 'ffa', blurb: 'Everyone for themselves. Most kills wins.', name: 'Free-for-all', short: 'FFA', teams: false, limits: [10, 20, 30], online: 25, unit: 'kills' },
+  tdm: { id: 'tdm', blurb: 'Red against Blue. Team kills count.', name: 'Team deathmatch', short: 'TDM', teams: true, limits: [25, 40, 60], online: 50, unit: 'team kills' },
+  dom: { id: 'dom', blurb: 'Hold the three points A, B and C. Every point held scores for your team.', name: 'Domination', short: 'DOM', teams: true, limits: [100, 200, 300], online: 200, unit: 'points' },
+  ctf: { id: 'ctf', blurb: 'Take the enemy flag and bring it to yours, while your own is at home.', name: 'Capture the flag', short: 'CTF', teams: true, limits: [3, 5, 7], online: 3, unit: 'captures' },
+  hunt: { id: 'hunt', blurb: 'One Hunter with double health, seen by everyone, against everyone else. Kill the Hunter to become the Hunter. Only kills involving the Hunter count.', name: 'Hunt', short: 'HUNT', teams: false, limits: [8, 12, 20], online: 12, unit: 'kills' },
 };
 export const isTeamMode = (mode) => !!MODES[mode]?.teams;
 export const TEAMS = [

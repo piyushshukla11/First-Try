@@ -11,6 +11,9 @@ import { WEAPONS, GRENADES } from './actors/weapons.js';
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
 export const SPAWN_PROTECTION = 1.5; // seconds of immunity after (re)spawning
 export const CROUCH_DROP = 0.55; // how much lower eyes and head are when crouching
+// Hunt: one Hunter against everyone. The Hunter has more health, everyone always knows where they
+// are, and every few seconds their senses show them nearby prey. Prey can't hurt each other.
+export const HUNT = { hp: 200, senseEvery: 9, senseFor: 3, senseRange: 38 };
 
 export class GameSim {
   // localPlayer: false on the server, where every human is a remote actor.
@@ -34,6 +37,8 @@ export class GameSim {
     this.points = []; // Domination capture points
     this.flags = []; // Capture the flag: [red flag, blue flag]
     this.teamScore = [0, 0];
+    this.hunter = null; // Hunt: the actor everyone is after
+    this.senseAt = 0;
   }
 
   // can a hurt b? (free-for-all: anyone else; team deathmatch: the other team)
@@ -41,8 +46,31 @@ export class GameSim {
     if (a?.isDecoy) a = a.owner;
     if (b?.isDecoy) return !!a && a !== b.owner && this.hostile(a, b.owner);
     if (!a || !b || a === b) return false;
+    if (this.mode === 'hunt') return a === this.hunter || b === this.hunter;
     if (!this.teams || a.team == null || b.team == null) return true;
     return a.team !== b.team;
+  }
+
+  // full health: 100, or more for the Hunter
+  maxHp(a) {
+    return this.mode === 'hunt' && a === this.hunter ? HUNT.hp : 100;
+  }
+
+  // Hunt: hand the role to `a` (the Hunter's killer), or to a random fighter when there's nobody
+  makeHunter(a = null) {
+    const prev = this.hunter;
+    if (!a || !this.actors.includes(a)) {
+      const pool = this.actors.filter((o) => o !== prev);
+      const alive = pool.filter((o) => o.alive);
+      const from = alive.length ? alive : pool.length ? pool : this.actors;
+      a = from[Math.floor(Math.random() * from.length)] || null;
+    }
+    this.hunter = a;
+    if (!a) return;
+    if (a.alive) a.health = HUNT.hp;
+    a.ult = ULT_MAX; // a fresh Hunter starts with the ultimate ready
+    this.senseAt = this.now + 2;
+    this.events.push({ type: 'hunter', actor: a, prev });
   }
 
   get teams() {
@@ -72,6 +100,7 @@ export class GameSim {
     this.points = mode === 'dom' && this.world.domPoints ? this.world.domPoints().map((p) => ({ ...p, owner: null, prog: 0, n: [0, 0] })) : [];
     this.domT = 0;
     this.resetFlags();
+    this.hunter = null;
     if (this.player) this.player.team = tdm ? 0 : null;
     for (const r of this.remotes) r.team = tdm ? r.team ?? this.smallerTeam(r) : null;
     if (on) {
@@ -90,6 +119,7 @@ export class GameSim {
       a.deaths = 0;
       a.health = 100;
     }
+    if (on && mode === 'hunt') this.makeHunter();
   }
 
   rebuild() {
@@ -119,7 +149,7 @@ export class GameSim {
     const L = p.level;
     Object.assign(a.body, { x: p.x, y: L * STOREY, z: p.z, vy: 0, grounded: true, phase: false, lvx: 0, lvz: 0 });
     a.yaw = yawTo(-p.x, -p.z) + (Math.random() - 0.5) * 1.2; // face into the building
-    a.health = 100;
+    a.health = this.maxHp(a);
     a.alive = true;
     a.spawnedAt = this.now;
     a.riding = null;
@@ -151,6 +181,7 @@ export class GameSim {
   // ------------------------------------------------------------ helpers for abilities
   // a revealed enemy: Pulse marks them for the user's team (or just the user, free-for-all)
   spottedFor(viewer, target, now = this.now) {
+    if (this.mode === 'hunt' && target === this.hunter && viewer !== target) return true; // everyone knows where the Hunter is
     const s = target.spotted;
     return !!s && s.until > now && s.by === this.sideOf(viewer);
   }
@@ -183,12 +214,13 @@ export class GameSim {
 
   heal(t, amount) {
     if (!this.authority || !t.alive) return;
-    t.health = Math.min(100, t.health + amount);
+    t.health = Math.min(this.maxHp(t), t.health + amount);
   }
 
   // ------------------------------------------------------------ queries
   isCloaked(a, now = this.now) {
     if (a.flag) return false; // a flag carrier can't hide
+    if (this.mode === 'hunt' && a === this.hunter) return false; // nor can the Hunter
     return active(a, 'cloak', now) && now >= a.revealUntil;
   }
 
@@ -354,6 +386,7 @@ export class GameSim {
       }
       target.respawnAt = this.now + (target.isPlayer ? 3.5 : 4.5);
       this.events.push({ type: 'kill', target, attacker, head, weapon });
+      if (this.mode === 'hunt' && target === this.hunter && this.authority) this.makeHunter(attacker && attacker !== target ? attacker : null);
     }
   }
 
@@ -596,6 +629,7 @@ export class GameSim {
     this.#updateGrenades(dt);
     if (this.mode === 'dom' && this.authority && (this.battle || this.remotes.length)) this.#updatePoints(dt);
     if (this.mode === 'ctf' && this.authority && (this.battle || this.remotes.length)) this.#updateFlags();
+    if (this.mode === 'hunt' && (this.battle || this.remotes.length)) this.#updateHunt(now);
     for (const a of this.actors) {
       if (a.proxy) continue; // drawn from network snapshots
       if (!a.alive) {
@@ -608,7 +642,7 @@ export class GameSim {
       }
       if (a.remote) {
         // the owner's client moves it; the server only heals it
-        if (now - a.lastDamageAt > 5 && a.health < 100) a.health = Math.min(100, a.health + 14 * dt);
+        if (now - a.lastDamageAt > 5 && a.health < this.maxHp(a)) a.health = Math.min(this.maxHp(a), a.health + 14 * dt);
         continue;
       }
       if (a.riding) this.updateRide(a);
@@ -624,7 +658,7 @@ export class GameSim {
       }
       a.body.phase = ph;
       if (this.hitHandler && a === this.player) continue; // online: the server owns your health
-      if (now - a.lastDamageAt > 5 && a.health < 100) a.health = Math.min(100, a.health + 14 * dt);
+      if (now - a.lastDamageAt > 5 && a.health < this.maxHp(a)) a.health = Math.min(this.maxHp(a), a.health + 14 * dt);
     }
     const movable = (a) => !a.riding && !a.proxy && !a.remote;
     if (this.battle || this.remotes.length) {
@@ -654,6 +688,21 @@ export class GameSim {
         }
       }
     }
+  }
+
+  // Hunt: keep someone in the role (the Hunter may leave), and the Hunter's senses: every few
+  // seconds, prey nearby show up for them through walls. Every copy of the game runs the senses
+  // (they only decide what is drawn and what bots know); only the authority picks Hunters.
+  #updateHunt(now) {
+    if (this.authority && this.actors.length > 1 && (!this.hunter || !this.actors.includes(this.hunter))) this.makeHunter();
+    const h = this.hunter;
+    if (!h || !h.alive || now < this.senseAt) return;
+    this.senseAt = now + HUNT.senseEvery;
+    const by = this.sideOf(h);
+    for (const t of this.actors) {
+      if (t !== h && t.alive && Math.hypot(t.x - h.x, t.z - h.z, t.body.y - h.body.y) < HUNT.senseRange) t.spotted = { until: now + HUNT.senseFor, by };
+    }
+    this.events.push({ type: 'sense', actor: h });
   }
 
   // Domination: standing in a circle captures it (faster with more teammates, frozen while contested);
