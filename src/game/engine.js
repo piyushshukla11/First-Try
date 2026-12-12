@@ -16,13 +16,14 @@ import { WEAPONS, Arsenal, DRAW_TIME } from './actors/weapons.js';
 import * as audio from './audio.js';
 import { stepBody, jump } from './actors/body.js';
 import { forward, yawTo } from './actors/actor.js';
-import { POWERS, active } from './actors/powers.js';
+import { POWERS, active, ULT_MAX } from './actors/powers.js';
 import { STOREY, EYE, ST } from './constants.js';
 import { toWorld } from './layout/stairs.js';
 import { areaOf } from './layout/process.js';
 import { connectNet } from './net.js';
 import { Actor } from './actors/actor.js';
-import { BOT_CHARACTERS, PLAYER_CHARACTER } from './actors/characters.js';
+import { characterFor, heroById } from './actors/characters.js';
+import { createAbilityFx } from './render/abilityFx.js';
 
 const WALK = 3.2;
 const RUN = 6.5;
@@ -48,7 +49,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
-  const { world, nav } = getMap(map);
+  const { world: mapWorld, nav } = getMap(map);
+  // this game's view of the shared map, with its own list of ability walls
+  const world = Object.assign(Object.create(mapWorld), { dynamic: [] });
   const isCity = world.id === 'city';
   const real = isCity ? buildCityScene(world, scene, renderer) : buildRealScene(world, scene, renderer);
   const vis = isCity ? buildCityXray(world, scene) : buildScene(world, scene); // the see-through look (X-Ray, V in Explore)
@@ -60,6 +63,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   const settings = { quality: 'medium', fov: 74, sens: 1, volume: 0.6, invertY: false, labels: false, stats: false, autoQuality: true, ...loadSettings() };
   applySettings();
   const sim = new GameSim(world, nav);
+  const afx = createAbilityFx(scene);
   const player = sim.player;
   const ownArea = new Map();
   for (const f of world.floors) {
@@ -202,7 +206,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     if (e.code === 'KeyR') reload();
     for (const [id, w] of Object.entries(WEAPONS)) if (e.code === `Digit${w.key}`) selectWeapon(id);
     if (e.code === 'KeyV' && S.mode === 'explore') S.xrayLook = !S.xrayLook;
-    for (const [id, p] of Object.entries(POWERS)) if (e.code === `Digit${p.key}`) usePower(id);
+    const slots = Object.keys(player.powers); // [ability 1, ability 2, ultimate]
+    if (e.code === 'Digit1') usePower(slots[0]);
+    if (e.code === 'Digit2') usePower(slots[1]);
+    if (e.code === 'Digit3' || e.code === 'KeyX') usePower(slots[2]);
   };
   const onKeyUp = (e) => S.keys.delete(e.code);
   const onMouseDown = (e) => {
@@ -278,12 +285,26 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   // ------------------------------------------------------------ actions
   function usePower(id) {
     if (!player.alive || player.riding || !player.powers[id]) return;
-    if (!sim.usePower(player, id)) return;
-    audio.sfx('power');
-    if (id === 'blink') {
-      S.blinkAt = performance.now();
-      S.camY = player.body.y + EYE;
+    if (!sim.useAbility(player, id)) {
+      if (POWERS[id]?.ult) S.notice = { text: `${POWERS[id].name} is charging (${Math.floor(player.ult || 0)}%)`, t: performance.now() };
     }
+  }
+
+  // choose a character: right away outside a match, otherwise from your next spawn
+  function setHero(id) {
+    const h = heroById(id);
+    if (S.mode === 'explore' || !sim.battle && !net) {
+      sim.setHero(player, h.id);
+      player.nextHero = null;
+    } else {
+      player.nextHero = h.id === player.char.heroId ? null : h.id;
+      if (!player.alive && !net) {
+        sim.setHero(player, h.id);
+        player.nextHero = null;
+      }
+    }
+    if (net) net.send({ t: 'hero', id: h.id });
+    emitHud();
   }
 
   function reload() {
@@ -429,7 +450,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     const r = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     player.crouch = (k.has('KeyC') || k.has('ControlLeft')) && player.body.grounded;
-    const speed = player.crouch ? CROUCH_SPEED : k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
+    const speed = (player.crouch ? CROUCH_SPEED : k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK) * (active(player, 'haste', sim.now) ? 1.45 : 1);
     const fw = forward(player.yaw);
     let vx = fw.x * f + -fw.z * r;
     let vz = fw.z * f + fw.x * r;
@@ -522,7 +543,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     const L = S.view === 'fp' ? levelOf(player) : null;
     const xr = active(player, 'xray', sim.now) && S.view === 'fp';
     const now = sim.now;
-    for (const a of sim.actors) {
+    // decoys: a figure each while they run
+    for (const [a] of figures) if (a.isDecoy && !sim.decoys.includes(a)) dropFigure(a);
+    for (const a of [...sim.actors, ...sim.decoys]) {
       const h = figureFor(a);
       if (a.alive) a.diedAt = null;
       else if (a.diedAt == null) a.diedAt = now;
@@ -540,7 +563,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       h.update(dt, { speed: a.riding ? 0 : a.moving || 0, pitch: a.pitch || 0, alive: a.alive, now: performance.now() / 1000, crouch: !!a.crouch });
       const cloaked = a.alive && sim.isCloaked(a, now);
       h.setOpacity(cloaked ? (a.isPlayer ? 0.25 : 0.06 + 0.04 * Math.sin(now * 20)) : 1);
-      h.setGhost(a.alive && xr && !a.isPlayer && Math.hypot(a.x - player.x, a.z - player.z) < 40);
+      h.setGhost(a.alive && !a.isPlayer && ((xr && Math.hypot(a.x - player.x, a.z - player.z) < 40) || sim.spottedFor(player, a, now)));
       h.ring.visible = S.view === 'overview' && a.alive;
     }
   }
@@ -553,8 +576,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     const dyMax = world.openSky ? 7 : 2.4;
     const range = world.openSky ? 60 : 35;
     for (const b of others()) {
-      if (b.alive && !sim.hostile(player, b)) {
-        S.seen.set(b, true); // teammates are always marked
+      if (b.alive && (!sim.hostile(player, b) || sim.spottedFor(player, b))) {
+        S.seen.set(b, true); // teammates, and enemies revealed by a Pulse, are always marked
         continue;
       }
       const near = Math.abs(b.body.y - player.body.y) < dyMax && Math.hypot(b.x - player.x, b.z - player.z) < range;
@@ -673,6 +696,16 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
 
   function handleEvents() {
     for (const e of sim.drainEvents()) {
+      if (e.type === 'ability') {
+        abilityFx(e);
+        // your own ability, online: the server applies it for everyone
+        if (net && e.actor === player && !e.replica) net.send({ t: 'ab', id: e.id, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), yaw: r2(e.at.yaw ?? player.yaw) });
+        continue;
+      }
+      if (e.type === 'fx') {
+        afx.ring(e.kind, e.at, 1.5, 0.4);
+        continue;
+      }
       if (e.type === 'shot') {
         if (e.shooter !== player && !e.quiet) {
           const src = e.from;
@@ -712,6 +745,26 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     }
     const t = performance.now();
     for (const tr of tracers) tr.line.material.opacity = tr.until > t ? ((tr.until - t) / 90) * 0.9 : 0;
+  }
+
+  const r2 = (v) => Math.round(v * 100) / 100;
+  // sound and rings for an ability (yours, a bot's, or another player's replayed from the network)
+  function abilityFx(e) {
+    const a = e.actor;
+    const at = e.at;
+    const d = Math.hypot(at.x - player.x, at.z - player.z);
+    const near = d < 40 && Math.abs(at.y - player.body.y) < 8;
+    const ringFor = { pulse: [30, 1.2], shockwave: [7, 0.45], slam: [6.5, 0.6], haste: [9, 0.6], lifeline: [12, 0.9], overwatch: [10, 0.9] };
+    if (ringFor[e.id]) afx.ring(e.id, at, ...ringFor[e.id]);
+    if (a === player) {
+      if (e.id !== 'slam') audio.sfx('power');
+      if (e.id === 'blink') {
+        S.blinkAt = performance.now();
+        S.camY = player.body.y + EYE;
+      }
+      if (e.id === 'pulse') S.pulseAt = performance.now();
+    } else if (near && ['shockwave', 'slam', 'barrier', 'bunker'].includes(e.id)) audio.shot('shotgun', d, 0, at);
+    if (e.id === 'slam' && near) audio.shot('sniper', d, 0, at);
   }
 
   function gunMuzzle() {
@@ -774,21 +827,27 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       alive: player.alive,
       respawnIn: player.alive ? 0 : Math.max(0, player.respawnAt - now),
       killer: S.killer,
-      powers: Object.keys(player.powers).map((id) => {
+      hero: { id: player.char.heroId, name: heroById(player.char.heroId).name, color: player.char.color, next: player.nextHero || null },
+      powers: Object.keys(player.powers).map((id, i) => {
         const p = player.powers[id];
         const def = POWERS[id];
+        const fxLeft = Math.max(0, (player.fx?.[id] ?? 0) - now);
         return {
           id,
           name: def.name,
-          key: def.key,
+          key: String(i + 1),
           desc: def.desc,
-          active: now < p.until,
-          left: Math.max(0, p.until - now),
-          duration: def.duration,
-          cd: Math.max(0, p.readyAt - now),
-          cooldown: def.cooldown + def.duration,
+          ult: !!def.ult,
+          charge: def.ult ? Math.floor(player.ult || 0) : null,
+          active: now < p.until || fxLeft > 0,
+          left: Math.max(0, p.until - now, fxLeft),
+          duration: def.duration || def.effect || 1,
+          cd: def.ult ? 0 : Math.max(0, p.readyAt - now),
+          cooldown: (def.cooldown || 1) + (def.duration || 0),
         };
       }),
+      haste: active(player, 'haste', now),
+      fortify: active(player, 'fortify', now),
       feed: S.feed.filter((f) => tnow - f.t < 7000),
       hit: tnow - S.hitAt < 140,
       hurt: tnow - S.hurtAt < 350,
@@ -873,6 +932,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       bots,
       map: world.id,
       mode,
+      hero: player.nextHero || player.char.heroId,
       onWelcome: (m) => {
         if (m.map && m.map !== world.id) {
           // the room plays another map: reload with it and join again
@@ -905,6 +965,11 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   }
 
   function respawnAt(p) {
+    if (player.nextHero) {
+      sim.setHero(player, player.nextHero);
+      player.nextHero = null;
+    }
+    player.fx = {};
     Object.assign(player.body, { x: p.x, y: p.y, z: p.z, vy: 0, grounded: true, phase: false });
     player.yaw = p.yaw;
     player.pitch = 0;
@@ -938,9 +1003,11 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       };
     }
     const seen = new Set();
-    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch, team, crouch, ping] of m.a) {
+    for (const [id, name, heroId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch, team, crouch, ping, human, ult] of m.a) {
       if (id === myId) {
         player.team = team >= 0 ? team : null;
+        player.ult = ult ?? player.ult;
+        if (heroId && heroId !== player.char.heroId && !player.nextHero) sim.setHero(player, heroId);
         player.health = hp;
         player.kills = kills;
         player.deaths = deaths;
@@ -953,11 +1020,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       seen.add(id);
       let a = proxies.get(id);
       if (!a) {
-        const human = charId === 'human';
-        const ch = human ? { ...PLAYER_CHARACTER, name, accent, color: accent } : BOT_CHARACTERS.find((c) => c.id === charId) || BOT_CHARACTERS[0];
-        a = new Actor({ ...ch, powers: ['cloak'] });
+        a = new Actor(characterFor(heroId, name));
         a.proxy = true;
-        a.human = human;
+        a.human = !!human;
         a.netId = id;
         a.team = team >= 0 ? team : null;
         a.buf = [];
@@ -971,7 +1036,13 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       if (a.buf.length > 20) a.buf.shift();
       a.health = hp;
       a.alive = !!alive;
-      a.powers.cloak.until = cloak ? Infinity : 0;
+      if (heroId && heroId !== a.char.heroId) {
+        sim.setHero(a, heroId); // they switched character: new look
+        dropFigure(a);
+      }
+      a.fx = a.fx || {};
+      a.fx.cloak = cloak ? Infinity : 0;
+      a.ult = ult;
       a.moving = moving;
       a.weapon = weapon;
       a.pitch = pitch || 0;
@@ -1006,6 +1077,12 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         if (e.vid === myId) S.killer = e.killer;
       } else if (e.k === 'respawn' && e.id === myId) {
         respawnAt(e);
+      } else if (e.k === 'ab' && e.by !== myId) {
+        // someone else's ability: replay its effect here (walls, decoys, fields, team buffs)
+        const who = proxies.get(e.by);
+        if (who) sim.useAbility(who, e.id, { replica: true, at: { x: e.x, y: e.y, z: e.z, yaw: e.yaw } });
+      } else if (e.k === 'kb' && e.to === myId && player.alive) {
+        Object.assign(player.body, { lvx: e.vx, lvz: e.vz, vy: e.vy, grounded: false });
       } else if (e.k === 'join' || e.k === 'leave') {
         S.feed.push({ t, killer: e.name, victim: e.k === 'join' ? 'joined' : 'left', note: true });
         if (S.feed.length > 6) S.feed.shift();
@@ -1178,6 +1255,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     updateLabels();
     updateCrates(t);
     fx.update(dt);
+    afx.sync(sim.walls, sim.fields);
+    afx.update(dt);
     S.hudT -= dt;
     if (S.hudT <= 0) {
       S.hudT = 0.1;
@@ -1281,6 +1360,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     setMode,
     changeFloor,
     usePower,
+    setHero,
+    getHero: () => player.nextHero || player.char.heroId,
     toggleLook: () => (S.xrayLook = !S.xrayLook),
     goOnline,
     setPaused: (p) => {

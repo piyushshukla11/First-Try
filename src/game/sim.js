@@ -3,8 +3,9 @@
 import { STOREY, EYE } from './constants.js';
 import { Actor, forward, yawTo } from './actors/actor.js';
 import { BotBrain } from './actors/bot.js';
-import { BOT_CHARACTERS, PLAYER_CHARACTER } from './actors/characters.js';
-import { POWERS, active, trigger, cancel } from './actors/powers.js';
+import { botCharacter, characterFor, DEFAULT_HERO, powersOf, heroById } from './actors/characters.js';
+import { POWERS, active, trigger, cancel, grant, newPowerState, ULT_MAX, ULT_GAIN } from './actors/powers.js';
+import { makeBody, stepBody } from './actors/body.js';
 import { WEAPONS } from './actors/weapons.js';
 
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
@@ -14,10 +15,14 @@ export const CROUCH_DROP = 0.55; // how much lower eyes and head are when crouch
 export class GameSim {
   // localPlayer: false on the server, where every human is a remote actor.
   constructor(world, nav, { localPlayer = true } = {}) {
-    this.world = world;
+    // this match's own view of the (shared) map, with room for walls that abilities raise
+    this.world = world.dynamic ? world : Object.assign(Object.create(world), { dynamic: [] });
+    this.walls = this.world.dynamic; // Barrier / Bunker walls: { x0..z1, y0, y1, until, owner }
+    this.decoys = []; // Decoy copies
+    this.fields = []; // healing fields
     this.nav = nav;
     this.now = 0;
-    this.player = localPlayer ? new Actor(PLAYER_CHARACTER, true) : null;
+    this.player = localPlayer ? new Actor(characterFor(DEFAULT_HERO, 'You'), true) : null;
     this.bots = [];
     this.remotes = []; // other humans (server: authoritative records, client: proxies)
     this.actors = this.player ? [this.player] : [];
@@ -30,6 +35,8 @@ export class GameSim {
 
   // can a hurt b? (free-for-all: anyone else; team deathmatch: the other team)
   hostile(a, b) {
+    if (a?.isDecoy) a = a.owner;
+    if (b?.isDecoy) return !!a && a !== b.owner && this.hostile(a, b.owner);
     if (!a || !b || a === b) return false;
     if (this.mode !== 'tdm' || a.team == null || b.team == null) return true;
     return a.team !== b.team;
@@ -54,7 +61,7 @@ export class GameSim {
     for (const r of this.remotes) r.team = tdm ? r.team ?? this.smallerTeam(r) : null;
     if (on) {
       for (let i = 0; i < botCount; i++) {
-        const b = new Actor(BOT_CHARACTERS[i % BOT_CHARACTERS.length]);
+        const b = new Actor(botCharacter(i));
         b.brain = new BotBrain(b, this);
         b.team = tdm ? this.smallerTeam() : null;
         this.bots.push(b);
@@ -95,7 +102,7 @@ export class GameSim {
       p = pick();
     }
     const L = p.level;
-    Object.assign(a.body, { x: p.x, y: L * STOREY, z: p.z, vy: 0, grounded: true, phase: false });
+    Object.assign(a.body, { x: p.x, y: L * STOREY, z: p.z, vy: 0, grounded: true, phase: false, lvx: 0, lvz: 0 });
     a.yaw = yawTo(-p.x, -p.z) + (Math.random() - 0.5) * 1.2; // face into the building
     a.health = 100;
     a.alive = true;
@@ -103,8 +110,63 @@ export class GameSim {
     a.riding = null;
     a.crouch = false;
     a.revealUntil = 0;
+    a.fx = {};
+    a.spotted = null;
+    a.slam = null;
+    Object.assign(a.body, { lvx: 0, lvz: 0 });
+    if (a.nextHero) {
+      this.setHero(a, a.nextHero);
+      a.nextHero = null;
+    }
     for (const id of Object.keys(a.powers)) a.powers[id].until = 0;
     a.brain?.reset();
+  }
+
+  // switch character (abilities and cooldowns start fresh; the ultimate charge is lost)
+  setHero(a, heroId) {
+    const h = heroById(heroId);
+    a.char = characterFor(h.id, a.name);
+    a.heroId = h.id;
+    a.powers = newPowerState(powersOf(h));
+    a.ult = 0;
+  }
+
+  // ------------------------------------------------------------ helpers for abilities
+  // a revealed enemy: Pulse marks them for the user's team (or just the user, free-for-all)
+  spottedFor(viewer, target, now = this.now) {
+    const s = target.spotted;
+    return !!s && s.until > now && s.by === this.sideOf(viewer);
+  }
+
+  sideOf(a) {
+    return this.mode === 'tdm' && a.team != null ? `t${a.team}` : `a${a.id}`;
+  }
+
+  allies(a) {
+    return this.actors.filter((b) => b.alive && !this.hostile(a, b));
+  }
+
+  // whether this copy of the game decides health (offline, or the server)
+  get authority() {
+    return !this.hitHandler;
+  }
+
+  // shove someone: bots and the local player are moved here; remote humans are told to move
+  knock(t, vx, vz, vy) {
+    if (t.remote) {
+      this.events.push({ type: 'knock', target: t, vx, vz, vy });
+      return;
+    }
+    if (t.proxy || t.riding) return;
+    t.body.lvx = vx;
+    t.body.lvz = vz;
+    t.body.vy = vy;
+    t.body.grounded = false;
+  }
+
+  heal(t, amount) {
+    if (!this.authority || !t.alive) return;
+    t.health = Math.min(100, t.health + amount);
   }
 
   // ------------------------------------------------------------ queries
@@ -196,7 +258,7 @@ export class GameSim {
     let tHit = wh.t;
     let hit = null;
     let head = false;
-    for (const a of this.actors) {
+    for (const a of [...this.actors, ...this.decoys]) {
       if (a === shooter || !a.alive || !this.hostile(shooter, a)) continue; // shots pass teammates
       const r = this.rayActor(o.x, o.y, o.z, d.x, d.y, d.z, a, tHit);
       if (r && r.t < tHit) {
@@ -205,17 +267,22 @@ export class GameSim {
         head = r.head;
       }
     }
+    if (hit?.isDecoy) {
+      // a decoy pops when shot
+      hit.until = this.now;
+      this.events.push({ type: 'fx', kind: 'decoy-pop', at: { x: hit.x, y: hit.body.y + 1, z: hit.z } });
+    }
     const end = { x: o.x + d.x * tHit, y: o.y + d.y * tHit, z: o.z + d.z * tHit };
     const surface = !hit && tHit < maxT ? { x: wh.nx, y: wh.ny, z: wh.nz } : null;
     this.events.push({ type: 'shot', shooter, from: o, to: end, hit: !!hit, weapon, quiet, normal: surface });
-    if (shooter.powers.cloak) {
+    if (active(shooter, 'cloak', this.now) && !active(shooter, 'vanish', this.now)) {
       cancel(shooter, 'cloak', this.now);
       shooter.revealUntil = this.now + 0.8;
     }
     // gunfire is loud
     const L = this.world.floorOf(shooter.body.y);
     for (const b of this.bots) if (b !== shooter && b.alive && Math.hypot(b.x - shooter.x, b.z - shooter.z) < 24) b.brain.hear(shooter.x, shooter.z, L, this.now);
-    if (hit) {
+    if (hit && !hit.isDecoy) {
       if (this.hitHandler) this.hitHandler(hit, shooter, head ? dmgHead : dmgBody, head, weapon);
       else this.damage(hit, shooter, head ? dmgHead : dmgBody, head, weapon);
     }
@@ -250,6 +317,9 @@ export class GameSim {
     if (!target.alive) return;
     if (attacker && attacker !== target && !this.hostile(attacker, target)) return; // no friendly fire
     if (this.now - (target.spawnedAt ?? -99) < SPAWN_PROTECTION) return;
+    if (active(target, 'fortify', this.now)) amount *= 0.6;
+    amount = Math.min(amount, target.health);
+    if (attacker && attacker !== target) attacker.ult = Math.min(ULT_MAX, (attacker.ult ?? 0) + amount * ULT_GAIN.damage);
     target.health -= amount;
     target.lastDamageAt = this.now;
     this.events.push({ type: 'damage', target, attacker, amount, head });
@@ -261,6 +331,7 @@ export class GameSim {
       target.deaths++;
       if (attacker && attacker !== target) {
         attacker.kills++;
+        attacker.ult = Math.min(ULT_MAX, (attacker.ult ?? 0) + ULT_GAIN.kill);
         if (this.mode === 'tdm' && attacker.team != null) this.teamScore[attacker.team]++;
       }
       target.respawnAt = this.now + (target.isPlayer ? 3.5 : 4.5);
@@ -268,33 +339,153 @@ export class GameSim {
     }
   }
 
-  // ------------------------------------------------------------ powers
-  usePower(a, id) {
-    return trigger(a, id, this.now, {
-      blink: (actor) => {
-        const f = forward(actor.yaw);
-        const L = this.world.floorOf(actor.body.y);
-        const range = POWERS.blink.range;
-        for (let d = range; d >= 1; d -= 0.25) {
-          const x = actor.x + f.x * d;
-          const z = actor.z + f.z * d;
+  // ------------------------------------------------------------ abilities
+  // Use one of a's abilities. opts.replica: re-play someone else's ability from the network at
+  // opts.at (no timers, no damage: the server decides that). opts.force: skip the cooldown check
+  // (the server trusts the owner's clock), but an ultimate still needs a full charge.
+  useAbility(a, id, opts = {}) {
+    const def = POWERS[id];
+    if (!def && id !== 'slam') return false;
+    const now = this.now;
+    const at = opts.at || { x: a.x, y: a.body.y, z: a.z, yaw: a.yaw };
+    if (!opts.replica && id !== 'slam') {
+      if (!a.powers[id]) return false;
+      if (opts.force && !def.ult) a.powers[id].readyAt = Math.min(a.powers[id].readyAt, now);
+      if (!trigger(a, id, now)) return false;
+    }
+    const ok = this.#effect(a, id, at, opts.replica);
+    if (ok === false) {
+      if (a.powers[id]) a.powers[id].readyAt = now; // nothing happened: no cooldown
+      return false;
+    }
+    this.events.push({ type: 'ability', actor: a, id, at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw }, replica: !!opts.replica });
+    return true;
+  }
+
+  // the effect itself (runs everywhere; damage and healing only where this copy has authority)
+  #effect(a, id, at, replica) {
+    const now = this.now;
+    const local = !a.proxy && !a.remote; // this copy moves the actor
+    const f = forward(at.yaw);
+    const within = (t, r) => Math.hypot(t.x - at.x, t.z - at.z) < r && Math.abs(t.body.y - at.y) < 3;
+    switch (id) {
+      case 'blink': {
+        if (!local) return true;
+        const L = this.world.floorOf(a.body.y);
+        for (let d = POWERS.blink.range; d >= 1; d -= 0.25) {
+          const x = a.x + f.x * d;
+          const z = a.z + f.z * d;
           if (this.world.isFree(L, x, z)) {
-            this.events.push({ type: 'blink', actor, from: { x: actor.x, z: actor.z }, to: { x, z } });
-            actor.body.x = x;
-            actor.body.z = z;
-            actor.body.y = this.world.ground(x, z, actor.body.y + 0.2);
+            this.events.push({ type: 'blink', actor: a, from: { x: a.x, z: a.z }, to: { x, z } });
+            a.body.x = x;
+            a.body.z = z;
+            a.body.y = this.world.ground(x, z, a.body.y + 0.2);
             return true;
           }
         }
         return false;
-      },
-    });
+      }
+      case 'pulse':
+        for (const t of this.actors) {
+          if (t.alive && this.hostile(a, t) && Math.hypot(t.x - at.x, t.z - at.z, t.body.y - at.y) < POWERS.pulse.range) t.spotted = { until: now + POWERS.pulse.reveal, by: this.sideOf(a) };
+        }
+        return true;
+      case 'overwatch':
+        for (const b of this.allies(a)) grant(b, 'xray', now + POWERS.overwatch.effect);
+        return true;
+      case 'veil':
+        grant(a, 'phase', now + POWERS.veil.effect);
+        grant(a, 'cloak', now + POWERS.veil.effect);
+        return true;
+      case 'vanish':
+        grant(a, 'cloak', now + POWERS.vanish.effect);
+        grant(a, 'vanish', now + POWERS.vanish.effect);
+        a.revealUntil = 0;
+        return true;
+      case 'decoy': {
+        const d = new Decoy(a, at, now + POWERS.decoy.life);
+        this.decoys.push(d);
+        return true;
+      }
+      case 'barrier': {
+        // snapped to the nearest axis so it is an exact box for collisions and bullets
+        const alongX = Math.abs(f.z) >= Math.abs(f.x);
+        const cx = at.x + (alongX ? 0 : Math.sign(f.x) * 2.2);
+        const cz = at.z + (alongX ? Math.sign(f.z) * 2.2 : 0);
+        this.#wall(a, cx, cz, alongX, 3.2, at.y, now + POWERS.barrier.life);
+        return true;
+      }
+      case 'bunker':
+        for (const [dx, dz, ax] of [[0, -2.1, true], [0, 2.1, true], [-2.1, 0, false], [2.1, 0, false]]) this.#wall(a, at.x + dx, at.z + dz, ax, 3.4, at.y, now + POWERS.bunker.life);
+        return true;
+      case 'leap':
+        if (!local) return true;
+        if (!a.body.grounded || a.riding) return false;
+        Object.assign(a.body, { vy: 15, grounded: false, lvx: f.x * 7.5, lvz: f.z * 7.5 });
+        return true;
+      case 'shockwave':
+        for (const t of this.actors) {
+          if (!t.alive || !this.hostile(a, t) || !within(t, POWERS.shockwave.range)) continue;
+          const dx = t.x - at.x;
+          const dz = t.z - at.z;
+          const d = Math.hypot(dx, dz) || 1;
+          if ((dx * f.x + dz * f.z) / d < 0.25 || !this.los(a, t)) continue; // a cone in front, not through walls
+          if (!replica && this.authority) this.damage(t, a, POWERS.shockwave.damage, false, 'shockwave');
+          if (!replica) this.knock(t, (dx / d) * 11, (dz / d) * 11, 6);
+        }
+        return true;
+      case 'skyfall':
+        if (!local) return true;
+        if (a.riding) return false;
+        Object.assign(a.body, { vy: 16.5, grounded: false, lvx: f.x * 5, lvz: f.z * 5 });
+        a.slam = 'up';
+        return true;
+      case 'slam': {
+        // Skyfall landing: damage falls off with distance, and everyone nearby is thrown back
+        const R = POWERS.skyfall.radius;
+        for (const t of this.actors) {
+          if (!t.alive || !this.hostile(a, t) || !within(t, R)) continue;
+          const dx = t.x - at.x;
+          const dz = t.z - at.z;
+          const d = Math.hypot(dx, dz) || 1;
+          if (!replica && this.authority) this.damage(t, a, POWERS.skyfall.damage * (1 - (d / R) * 0.6), false, 'skyfall');
+          if (!replica) this.knock(t, (dx / d) * 9, (dz / d) * 9, 7);
+        }
+        return true;
+      }
+      case 'mend':
+        this.fields.push({ kind: 'heal', owner: a, x: at.x, y: at.y, z: at.z, r: POWERS.mend.radius, until: now + POWERS.mend.life });
+        return true;
+      case 'haste':
+        for (const b of this.allies(a)) if (within(b, POWERS.haste.radius)) grant(b, 'haste', now + POWERS.haste.effect);
+        return true;
+      case 'lifeline':
+        for (const b of this.allies(a)) {
+          this.heal(b, 100);
+          grant(b, 'fortify', now + POWERS.lifeline.effect);
+        }
+        return true;
+      default:
+        return true; // timed abilities (X-Ray, Phase, Cloak, Fortify) work through their timers
+    }
+  }
+
+  #wall(owner, cx, cz, alongX, len, y, until) {
+    const h = len / 2;
+    const t = 0.15;
+    this.walls.push({ x0: alongX ? cx - h : cx - t, x1: alongX ? cx + h : cx + t, z0: alongX ? cz - t : cz - h, z1: alongX ? cz + t : cz + h, y0: y, y1: y + 2.4, kind: 'wall', barrier: true, until, owner, id: (this.wallId = (this.wallId || 0) + 1) });
+  }
+
+  // backwards-compatible name
+  usePower(a, id) {
+    return this.useAbility(a, id);
   }
 
   // ------------------------------------------------------------ tick
   update(dt) {
     this.now += dt;
     const now = this.now;
+    this.#updateAbilities(dt, now);
     for (const a of this.actors) {
       if (a.proxy) continue; // drawn from network snapshots
       if (!a.alive) {
@@ -355,6 +546,28 @@ export class GameSim {
     }
   }
 
+  #updateAbilities(dt, now) {
+    // expire walls, decoys and fields; walk the decoys; heal inside fields
+    for (let i = this.walls.length - 1; i >= 0; i--) if (this.walls[i].until <= now) this.walls.splice(i, 1);
+    for (const d of this.decoys) if (d.until <= now) d.alive = false;
+    this.decoys = this.decoys.filter((d) => d.alive);
+    for (const d of this.decoys) d.step(this.world, dt);
+    this.fields = this.fields.filter((f) => f.until > now);
+    for (const f of this.fields) {
+      for (const b of this.allies(f.owner)) if (Math.hypot(b.x - f.x, b.z - f.z) < f.r && Math.abs(b.body.y - f.y) < 2) this.heal(b, POWERS.mend.heal * dt);
+    }
+    for (const a of this.actors) {
+      if (!a.alive || a.proxy) continue;
+      if (this.authority || a !== this.player) a.ult = Math.min(ULT_MAX, (a.ult ?? 0) + ULT_GAIN.second * dt);
+      // Skyfall: the slam happens where you land
+      if (a.slam === 'up' && !a.body.grounded) a.slam = 'air';
+      else if (a.slam === 'air' && a.body.grounded) {
+        a.slam = null;
+        this.useAbility(a, 'slam');
+      }
+    }
+  }
+
   drainEvents() {
     const e = this.events;
     this.events = [];
@@ -368,3 +581,39 @@ export function norm(v) {
 }
 
 export { yawTo };
+
+// A running copy of a fighter (Magpie's Decoy). Bots see and shoot it; it pops when hit.
+export class Decoy {
+  constructor(owner, at, until) {
+    this.isDecoy = true;
+    this.owner = owner;
+    this.char = owner.char;
+    this.name = owner.name;
+    this.team = owner.team;
+    this.id = `decoy-${owner.id}-${Math.round(at.x * 10)}-${Math.round(at.z * 10)}`;
+    this.body = makeBody(at.x, at.y, at.z);
+    this.yaw = at.yaw;
+    this.pitch = 0;
+    this.until = until;
+    this.alive = true;
+    this.health = 100;
+    this.moving = 4.2;
+    this.powers = {};
+    this.fx = {};
+    this.weapon = owner.weapon || owner.char.weapon;
+  }
+  get x() {
+    return this.body.x;
+  }
+  get z() {
+    return this.body.z;
+  }
+  step(world, dt) {
+    const f = forward(this.yaw);
+    const bx = this.body.x;
+    const bz = this.body.z;
+    stepBody(world, this.body, f.x * 4.2, f.z * 4.2, dt);
+    // blocked: turn a little and keep running
+    if (Math.hypot(this.body.x - bx, this.body.z - bz) < 4.2 * dt * 0.3) this.yaw += 0.9;
+  }
+}

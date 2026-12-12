@@ -86,8 +86,9 @@ export class BaseWorld {
     const hi = p.y + 1.8;
     for (let iter = 0; iter < 4; iter++) {
       let moved = false;
-      for (let L = f - 1; L <= f + 1; L++) {
-        for (const b of this.nearby(L, p.x, p.z, r + 0.1)) {
+      // ability walls first, the building last: when squeezed between the two, the building wins
+      for (let L = f - 2; L <= f + 1; L++) {
+        for (const b of L === f - 2 ? this.dynamic || [] : this.nearby(L, p.x, p.z, r + 0.1)) {
           if (phase && b.kind !== 'facade') continue;
           if (b.y1 <= lo || b.y0 >= hi) continue;
           const nx = Math.min(Math.max(p.x, b.x0), b.x1);
@@ -164,6 +165,20 @@ export class BaseWorld {
           hit.ny = k === 2 ? -1 : k === 3 ? 1 : 0;
           hit.nz = k === 4 ? -1 : k === 5 ? 1 : 0;
         }
+      }
+    }
+    // walls raised by abilities
+    for (const b of this.dynamic || []) {
+      const t = rayBox(ox, oy, oz, dx, dy, dz, b, best);
+      if (t < best) {
+        best = t;
+        const px = ox + dx * t;
+        const pz = oz + dz * t;
+        const xs = Math.min(Math.abs(px - b.x0), Math.abs(px - b.x1));
+        const zs = Math.min(Math.abs(pz - b.z0), Math.abs(pz - b.z1));
+        hit.nx = xs < zs ? (Math.abs(px - b.x0) < Math.abs(px - b.x1) ? -1 : 1) : 0;
+        hit.nz = xs < zs ? 0 : Math.abs(pz - b.z0) < Math.abs(pz - b.z1) ? -1 : 1;
+        hit.ny = 0;
       }
     }
     // slabs (and the ground)
@@ -269,7 +284,7 @@ export class BaseWorld {
       if (!reach[c]) continue;
       const x = g.x(c);
       const z = g.z(c);
-      if (avoidStairs && this.stairs.some((st) => inHole(st, x, z) || this.#onLanding(st, x, z))) continue;
+      if (avoidStairs && this.stairs.some((st) => inHole(st, x, z) || this.onLanding(st, x, z))) continue;
       if (filter && !filter(x, z)) continue;
       return { x, z };
     }
@@ -278,7 +293,7 @@ export class BaseWorld {
     return { x: f.spawn[0], z: f.spawn[1] };
   }
 
-  #onLanding(st, x, z) {
+  onLanding(st, x, z) {
     const { u, v } = toLocal(st, x, z);
     return u > -0.6 && u < ST.land && v > -0.3 && v < ST.wid + 0.3;
   }

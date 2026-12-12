@@ -31,6 +31,11 @@ function client(join) {
   c.ready = new Promise((r) => ws.on('open', () => (ws.send(JSON.stringify({ t: 'join', ...join })), r())));
   c.send = (m) => ws.send(JSON.stringify(m));
   c.row = (id) => c.last?.a.find((r) => r[0] === id);
+  c.events = [];
+  ws.on('message', (d) => {
+    const m = JSON.parse(d);
+    if (m.t === 'snap') c.events.push(...m.ev);
+  });
   c.until = async (f, ms = 5000) => {
     for (let t = 0; t < ms; t += 50) {
       if (f()) return true;
@@ -44,7 +49,7 @@ function client(join) {
 try {
   ok((await api('srvtest')).exists === false, 'unknown room reports exists: false');
 
-  const A = client({ room: 'srvtest', name: 'Alpha', bots: 0, map: 'city', mode: 'tdm' });
+  const A = client({ room: 'srvtest', name: 'Alpha', bots: 0, map: 'city', mode: 'tdm', hero: 'bulwark' });
   await A.ready;
   await A.until(() => A.welcome);
   ok(A.welcome?.map === 'city' && A.welcome?.mode === 'tdm' && A.welcome?.team === 0, 'creator gets the map and mode they asked for, on Red');
@@ -70,6 +75,19 @@ try {
   await A.until(() => A.row(B.welcome.id)?.[17] === 1);
   const rowB = A.row(B.welcome.id);
   ok(rowB?.[17] === 1 && rowB?.[18] === 42, 'crouch and ping reach the other players');
+
+  // characters and abilities
+  ok(B.row(A.welcome.id)?.[2] === 'bulwark' && B.row(A.welcome.id)?.[19] === 1, 'others see which character a human plays');
+  A.send({ t: 'ab', id: 'barrier', x: A.welcome.spawn.x, y: A.welcome.spawn.y, z: A.welcome.spawn.z, yaw: 0 });
+  await B.until(() => B.events.some((e) => e.k === 'ab' && e.id === 'barrier' && e.by === A.welcome.id));
+  ok(B.events.some((e) => e.k === 'ab' && e.id === 'barrier' && e.by === A.welcome.id), 'an ability is relayed to everyone');
+  A.send({ t: 'ab', id: 'pulse', x: A.welcome.spawn.x, y: A.welcome.spawn.y, z: A.welcome.spawn.z, yaw: 0 });
+  await sleep(300);
+  ok(!B.events.some((e) => e.k === 'ab' && e.id === 'pulse'), "abilities your character doesn't have are refused");
+  A.send({ t: 'ab', id: 'bunker', x: A.welcome.spawn.x, y: A.welcome.spawn.y, z: A.welcome.spawn.z, yaw: 0 });
+  await sleep(300);
+  ok(!B.events.some((e) => e.k === 'ab' && e.id === 'bunker'), 'an uncharged ultimate is refused');
+  B.send({ t: 'hero', id: 'kestrel' });
 
   // a 100 m jump is ignored
   await sleep(300);

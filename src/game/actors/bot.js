@@ -4,7 +4,7 @@
 import { STOREY } from '../constants.js';
 import { STAIR_PATH_UP, STAIR_PATH_DOWN, toWorld, toLocal } from '../layout/stairs.js';
 import { stepBody } from './body.js';
-import { active, ready, trigger } from './powers.js';
+import { active, ready } from './powers.js';
 import { yawTo, angleDiff } from './actor.js';
 import { WEAPONS } from './weapons.js';
 
@@ -196,16 +196,17 @@ export class BotBrain {
     let bd = Infinity;
     let bestLos = false;
     const dyMax = g.world.openSky ? 7 : 2.4;
-    for (const o of g.actors) {
+    for (const o of [...g.actors, ...g.decoys]) {
       if (o === a || !o.alive || o.riding || !g.hostile(a, o)) continue;
       if (Math.abs(o.body.y - a.body.y) > dyMax) continue;
       const dx = o.x - a.x;
       const dz = o.z - a.z;
       const d = Math.hypot(dx, dz);
-      if (d > (xr ? 32 : 40)) continue;
+      const known = xr || g.spottedFor(a, o, now); // seen through walls (X-Ray, or a teammate's Pulse)
+      if (d > (known ? 32 : 40)) continue;
       if (g.isCloaked(o, now) && d > 2.5 && !xr) continue;
       const los = g.los(a, o);
-      if (!xr) {
+      if (!known) {
         if (!los) continue;
         const ang = Math.abs(angleDiff(yawTo(dx, dz), a.yaw));
         if (ang > 1.25 && d > 4 && now - a.lastDamageAt > 1) continue;
@@ -223,11 +224,12 @@ export class BotBrain {
       this.targetVisible = bestLos;
       this.lastSeen = { x: best.x, z: best.z, level: g.world.floorOf(best.body.y) };
       this.lastSeenAt = now;
-      if (this.a.powers.cloak && ready(a, 'cloak', now) && (a.health < 45 || Math.random() < 0.08)) trigger(a, 'cloak', now);
+
     } else {
       this.target = null;
       this.targetVisible = false;
-      if (this.a.powers.xray && ready(a, 'xray', now) && now - this.lastSeenAt > 7 && Math.random() < 0.15) trigger(a, 'xray', now);
+      // nobody in sight for a while: scout
+      if (now - this.lastSeenAt > 7 && Math.random() < 0.15) this.tryAny(['xray', 'pulse'], now);
     }
   }
 
@@ -249,7 +251,7 @@ export class BotBrain {
     this.a.yaw = yawTo(attacker.x - this.a.x, attacker.z - this.a.z);
     this.route = [];
     this.step = null;
-    if (this.a.powers.cloak && ready(this.a, 'cloak', now) && Math.random() < 0.4) trigger(this.a, 'cloak', now);
+    if (Math.random() < 0.4) this.tryAny(['cloak', 'fortify', 'barrier'], now);
   }
 
   // ------------------------------------------------------------ update
@@ -274,15 +276,39 @@ export class BotBrain {
       if (this.lastSeen && now - this.lastSeenAt < 7) {
         this.planRoute(this.lastSeen.level, this.lastSeen.x, this.lastSeen.z);
         this.lastSeen = null;
-      } else if (this.target && active(a, 'xray', now)) {
+      } else if (this.target && this.target.alive && (active(a, 'xray', now) || g.spottedFor(a, this.target, now))) {
         this.planRoute(g.world.floorOf(this.target.body.y), this.target.x, this.target.z);
       } else {
         this.wander();
       }
     }
     if (!this.step) this.nextStep();
-    this.followStep(dt, RUN);
+    if (Math.random() < dt * 0.15) this.tryAny(['haste', 'blink'], now); // moving on: hurry
+    this.followStep(dt, RUN * (active(a, 'haste', now) ? 1.45 : 1));
     this.checkStuck(dt, false);
+  }
+
+  // ------------------------------------------------------------ abilities
+  tryAny(ids, now) {
+    for (const id of ids) if (ready(this.a, id, now) && this.g.useAbility(this.a, id)) return true;
+    return false;
+  }
+
+  // a small playbook per situation; abilities the bot's character lacks are skipped
+  fightAbilities(now, d, w) {
+    const a = this.a;
+    if (now < (this.abilityAt || 0)) return;
+    this.abilityAt = now + 0.6 + Math.random() * 0.8;
+    const hurt = a.health < 50;
+    const u = a.char.ult;
+    if (u && ready(a, u, now)) {
+      const want = { overwatch: true, veil: hurt, vanish: true, bunker: hurt, skyfall: d < 14, lifeline: a.health < 40 }[u];
+      if (want && this.g.useAbility(a, u)) return;
+    }
+    if (hurt && this.tryAny(['mend', 'fortify', 'barrier', 'decoy', 'cloak'], now)) return;
+    if (d < 6.5 && this.tryAny(['shockwave'], now)) return;
+    if (d > 12 && w.pellets > 1 && this.tryAny(['leap', 'blink'], now)) return; // shotguns close in
+    if (Math.random() < 0.25) this.tryAny(['decoy', 'haste', 'fortify', 'pulse'], now);
   }
 
   // a fight interrupted a stair walk: finish it (down lane A, or up lane B / from the half-landing)
@@ -346,8 +372,10 @@ export class BotBrain {
       if (w.pellets === 1 && d > near + 3 && Math.random() < dt * 0.5) this.crouchUntil = now + 1.2 + Math.random() * 1.8;
     } else a.crouch = true;
     const mv = a.crouch ? 0 : 1;
-    const vx = (fx * along * RUN * 0.8 + -fz * this.strafeDir * STRAFE) * mv;
-    const vz = (fz * along * RUN * 0.8 + fx * this.strafeDir * STRAFE) * mv;
+    const fast = active(a, 'haste', now) ? 1.45 : 1;
+    const vx = (fx * along * RUN * 0.8 + -fz * this.strafeDir * STRAFE) * mv * fast;
+    const vz = (fz * along * RUN * 0.8 + fx * this.strafeDir * STRAFE) * mv * fast;
+    this.fightAbilities(now, d, w);
     const bx = a.x;
     const bz = a.z;
     this.move(vx, vz, dt);

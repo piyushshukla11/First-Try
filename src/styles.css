@@ -240,3 +240,23 @@ button:disabled { opacity: 0.5; cursor: default; }
 .stats { position: absolute; left: 14px; top: 240px; padding: 4px 9px; font-size: 11px; z-index: 20; color: #d1d5db; }
 .notice2 { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 12px; font-size: 12.5px; z-index: 20; color: #fde68a; }
 td.ping { font-size: 11px; padding-left: 10px; }
+
+/* characters */
+.heroes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.herocard { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 7px 8px; border-radius: 9px; cursor: pointer; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-left: 3px solid var(--hc); line-height: 1.25; }
+.herocard.on { background: rgba(255, 255, 255, 0.14); border-color: var(--hc); box-shadow: 0 0 0 1px var(--hc) inset; }
+.hero-top { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.hero-top i { width: 8px; height: 8px; border-radius: 50%; background: var(--hc); align-self: center; }
+.hero-abil { color: #cbd5e1; }
+.ultname { color: var(--hc); font-weight: 600; }
+.heroes.compact .herocard { padding: 6px 8px; }
+.herodetail { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); border-left: 3px solid var(--hc); display: flex; flex-direction: column; gap: 4px; }
+.abil-row kbd { min-width: 16px; display: inline-block; text-align: center; }
+.ulttag { font-size: 9.5px; letter-spacing: 0.08em; color: var(--hc); border: 1px solid var(--hc); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.power.ult .ring { background: conic-gradient(#fbbf24 var(--p), rgba(255, 255, 255, 0.1) 0); }
+.power.ult.ready { box-shadow: 0 0 18px rgba(251, 191, 36, 0.55); border-color: #fbbf24; }
+.power.ult.ready .ptime { color: #fbbf24; font-weight: 700; }
+.pausecard .heroes { grid-template-columns: repeat(3, 1fr); }
+@media (max-height: 900px) {
+  .herodetail .abil-row .muted { display: none; }
+}

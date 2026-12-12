@@ -64,6 +64,7 @@ for (let k = 0; k < SECONDS / dt; k++) {
       lastLevel.set(b, L);
     }
     if (b.x < -HX || b.x > HX || b.z < -HZ || b.z > HZ || b.body.y < -0.01) outside++;
+    if (b.body.phase) continue; // walking through walls on purpose (Phase)
     const probe = { x: b.x, y: b.body.y, z: b.z };
     world.collide(probe);
     if (Math.hypot(probe.x - b.x, probe.z - b.z) > 0.05) {

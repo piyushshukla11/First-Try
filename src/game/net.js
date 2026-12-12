@@ -1,12 +1,12 @@
 // Thin WebSocket client for online matches (see server/server.js for the protocol).
-export function connectNet({ room, name, bots, map, mode, onWelcome, onSnap, onClose, onFull, onPing }) {
+export function connectNet({ room, name, bots, map, mode, hero, onWelcome, onSnap, onClose, onFull, onPing }) {
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   const ws = new WebSocket(url);
   let open = false;
   let pinger = 0;
   ws.onopen = () => {
     open = true;
-    ws.send(JSON.stringify({ t: 'join', room, name, bots, map, mode }));
+    ws.send(JSON.stringify({ t: 'join', room, name, bots, map, mode, hero }));
     // round-trip time every 2 s
     pinger = setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ t: 'ping', c: performance.now() })), 2000);
   };

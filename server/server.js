@@ -9,7 +9,8 @@ import { WebSocketServer } from 'ws';
 import { getMap, MAPS, MODES } from '../src/game/maps.js';
 import { GameSim } from '../src/game/sim.js';
 import { Actor } from '../src/game/actors/actor.js';
-import { PLAYER_CHARACTER } from '../src/game/actors/characters.js';
+import { characterFor, heroById, DEFAULT_HERO } from '../src/game/actors/characters.js';
+import { POWERS } from '../src/game/actors/powers.js';
 import { WEAPONS, maxShotDamage } from '../src/game/actors/weapons.js';
 import { STOREY } from '../src/game/constants.js';
 
@@ -78,7 +79,7 @@ class Room {
     console.log(`room "${code}" opened: ${this.map} · ${this.mode} · ${this.sim.bots.length} bots`);
   }
 
-  join(ws, name) {
+  join(ws, name, hero) {
     // the same name coming back while its old connection has gone quiet: a reconnect, replace it
     const want = (String(name || 'Player').replace(/[^\w .-]/g, '').trim() || 'Player').slice(0, 16);
     for (const [oldWs, old] of this.clients) {
@@ -97,7 +98,7 @@ class Room {
     while (used.has(nm)) nm = `${nm}+`;
     const used2 = new Set([...this.clients.values()].map((o) => o.char.color));
     const color = ACCENTS.find((c) => !used2.has(c)) || ACCENTS[0];
-    const a = new Actor({ ...PLAYER_CHARACTER, name: nm, accent: color, color }, true);
+    const a = new Actor(characterFor(heroById(hero || DEFAULT_HERO).id, nm, { accent: color }), true);
     a.remote = true;
     a.ws = ws;
     if (this.mode === 'tdm') a.team = this.sim.smallerTeam();
@@ -167,15 +168,29 @@ class Room {
       a.moving = m.mv || 0;
       if (WEAPONS[m.w]) a.weapon = m.w;
       a.flags = { ph: !!m.ph, xr: !!m.xr };
-      a.powers.cloak.until = m.cl ? sim.now + 0.5 : 0;
+      a.fx ??= {};
+      a.fx.cloak = m.cl ? sim.now + 0.5 : 0;
     } else if (m.t === 'shot') {
       if (!a.alive || !m.o || !m.e) return;
       const ends = (Array.isArray(m.e) ? m.e : [m.e]).slice(0, 4).filter((p) => p && [p.x, p.y, p.z].every(Number.isFinite));
       if (![m.o.x, m.o.y, m.o.z].every(Number.isFinite) || !ends.length) return;
       this.events.push({ k: 'shot', by: a.id, o: m.o, e: ends, w: WEAPONS[m.w] ? m.w : 'rifle' });
-      a.powers.cloak.until = 0;
+      if (a.fx) a.fx.cloak = 0;
       const L = this.world.floorOf(a.body.y);
       for (const b of sim.bots) if (b.alive && Math.hypot(b.x - a.x, b.z - a.z) < 24) b.brain.hear(a.x, a.z, L, sim.now);
+    } else if (m.t === 'hero') {
+      a.nextHero = heroById(m.id).id; // from the next spawn
+    } else if (m.t === 'ab') {
+      // a player's ability: apply it here (damage, walls, decoys, team effects) and tell everyone
+      if (!a.alive || ![m.x, m.y, m.z, m.yaw].every(Number.isFinite)) return;
+      if (m.id === 'slam') {
+        if (!a.slamOk) return;
+        a.slamOk = false;
+      } else if (!POWERS[m.id] || !a.powers[m.id]) return;
+      if (Math.hypot(m.x - a.x, m.z - a.z) > 12) return; // must be where they are
+      if (this.match.over) return;
+      const ok = sim.useAbility(a, m.id, { force: true, at: { x: m.x, y: m.y, z: m.z, yaw: m.yaw } });
+      if (ok && m.id === 'skyfall') a.slamOk = true;
     } else if (m.t === 'hit') {
       const target = sim.actors.find((o) => o.id === m.id);
       if (!a.alive || !target || !target.alive || target === a || !sim.hostile(a, target)) return;
@@ -231,12 +246,14 @@ class Room {
       else if (e.type === 'damage') this.events.push({ k: 'dmg', to: e.target.id, from: e.attacker?.id ?? null, amt: Math.round(e.amount) });
       else if (e.type === 'kill') this.events.push({ k: 'kill', victim: e.target.name, vid: e.target.id, killer: e.attacker?.name || null, kid: e.attacker?.id ?? null, head: !!e.head, w: e.weapon || null });
       else if (e.type === 'respawn') this.events.push({ k: 'respawn', id: e.actor.id, ...this.spawnMsg(e.actor) });
+      else if (e.type === 'ability' && !e.replica) this.events.push({ k: 'ab', by: e.actor.id, id: e.id, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), yaw: r2(e.at.yaw ?? 0) });
+      else if (e.type === 'knock') this.events.push({ k: 'kb', to: e.target.id, vx: r2(e.vx), vz: r2(e.vz), vy: r2(e.vy) });
     }
     if (++this.tickN % SNAP_EVERY) return;
     const a = sim.actors.map((o) => [
       o.id,
       o.name,
-      o.remote ? 'human' : o.char.id,
+      o.char.heroId,
       r2(o.x),
       r2(o.body.y),
       r2(o.z),
@@ -253,6 +270,8 @@ class Room {
       o.team ?? -1,
       o.crouch ? 1 : 0,
       o.remote ? o.ping ?? 0 : null,
+      o.remote ? 1 : 0,
+      Math.floor(o.ult || 0),
     ]);
     for (const e of this.events) {
       if (e.k === 'shot') {
@@ -301,7 +320,7 @@ wss.on('connection', (ws) => {
         room = new Room(code, m.bots ?? 0, m.map, m.mode);
         rooms.set(code, room);
       }
-      me = room.join(ws, m.name);
+      me = room.join(ws, m.name, m.hero);
       if (!me) room = rooms.get(code) && room.clients.size ? room : null;
       return;
     }

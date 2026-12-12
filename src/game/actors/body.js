@@ -10,6 +10,11 @@ export function makeBody(x, y, z) {
 }
 
 export function stepBody(world, b, vx, vz, dt) {
+  // momentum from a leap or a knock-back, kept while airborne
+  if (b.lvx || b.lvz) {
+    vx += b.lvx;
+    vz += b.lvz;
+  }
   b.x += vx * dt;
   b.z += vz * dt;
   if (!b.phase) world.doorNudge(b, vx, vz, dt);
@@ -30,6 +35,7 @@ export function stepBody(world, b, vx, vz, dt) {
       b.grounded = true;
     }
   }
+  if (b.grounded && b.vy <= 0) b.lvx = b.lvz = 0;
   // stepping down a stair can bring walls that end at the old height into play: check again
   if (Math.abs(b.y - y0) > 0.01) world.collide(b, RADIUS, b.phase);
 }

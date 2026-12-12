@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createGame } from './game/engine.js';
 import { POWERS } from './game/actors/powers.js';
-import { BOT_CHARACTERS } from './game/actors/characters.js';
+import { HEROES, heroById, botCharacter } from './game/actors/characters.js';
 import { WEAPONS, LOADOUT } from './game/actors/weapons.js';
 import { MAPS, MAP_IDS, MODES, TEAMS } from './game/maps.js';
 import { roomInfo } from './game/net.js';
@@ -16,6 +16,42 @@ const VIEWS = [
 const LIMITS = { ffa: [10, 20, 30], tdm: [25, 40, 60] };
 const teamName = (t) => (t == null ? '' : TEAMS[t].name);
 const teamColor = (t) => (t == null ? undefined : TEAMS[t].soft);
+
+function HeroPicker({ value, onChange, compact = false }) {
+  return (
+    <div className={`heroes ${compact ? 'compact' : ''}`}>
+      {HEROES.map((h) => (
+        <button key={h.id} className={`herocard ${value === h.id ? 'on' : ''}`} style={{ '--hc': h.color }} onClick={() => onChange(h.id)} title={h.blurb}>
+          <span className="hero-top">
+            <i />
+            <b>{h.name}</b>
+            <span className="muted small">{h.role}</span>
+          </span>
+          {!compact && (
+            <span className="hero-abil small">
+              {h.abilities.map((id) => POWERS[id].name).join(' · ')} · <span className="ultname">{POWERS[h.ult].name}</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function HeroDetail({ id }) {
+  const h = heroById(id);
+  return (
+    <div className="herodetail" style={{ '--hc': h.color }}>
+      <div className="muted small">{h.blurb}</div>
+      {[...h.abilities, h.ult].map((pid, i) => (
+        <div key={pid} className="abil-row small">
+          <kbd>{i + 1}</kbd> <b>{POWERS[pid].name}</b>
+          {POWERS[pid].ult && <span className="ulttag">ULTIMATE</span>} <span className="muted">— {POWERS[pid].desc}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function MapPicker({ value, onChange }) {
   return (
@@ -140,7 +176,7 @@ function Controls() {
         <Key k="5" />–<Key k="9" /> or wheel: weapons
       </div>
       <div>
-        <Key k="1" />–<Key k="4" /> powers
+        <Key k="1" /> <Key k="2" /> abilities · <Key k="3" /> or <Key k="X" /> ultimate
       </div>
       <div>
         <Key k="E" />/<Key k="Q" /> up/down at the lift or a stair (or walk the steps)
@@ -156,6 +192,14 @@ export default function GameView({ view, setView, onReady }) {
   const [mapId, setMapId] = useState(() => (MAPS[localStorage.getItem('phaseline-map')] ? localStorage.getItem('phaseline-map') : 'tower'));
   const [matchMode, setMatchMode] = useState(() => (MODES[localStorage.getItem('phaseline-mode')] ? localStorage.getItem('phaseline-mode') : 'ffa'));
   const [roomState, setRoomState] = useState(null);
+  const [hero, setHeroState] = useState(() => (HEROES.some((x) => x.id === localStorage.getItem('phaseline-hero')) ? localStorage.getItem('phaseline-hero') : HEROES[0].id));
+  const heroRef = useRef(hero);
+  const pickHero = (id) => {
+    setHeroState(id);
+    heroRef.current = id;
+    localStorage.setItem('phaseline-hero', id);
+    eng.current?.setHero(id);
+  };
   const pendingJoin = useRef(null);
   const host = useRef(null);
   const overlay = useRef(null);
@@ -193,6 +237,7 @@ export default function GameView({ view, setView, onReady }) {
     });
     eng.current = e;
     window.__phaseline = e;
+    e.setHero(heroRef.current);
     onReady(e);
     const j = pendingJoin.current;
     if (j && j.map === mapId) {
@@ -473,13 +518,14 @@ export default function GameView({ view, setView, onReady }) {
             )}
             <div className="powers">
               {h.powers.map((p) => {
-                const frac = p.active ? p.left / Math.max(0.01, p.duration) : p.cd > 0 ? 1 - p.cd / p.cooldown : 1;
+                const frac = p.active ? p.left / Math.max(0.01, p.duration) : p.ult ? p.charge / 100 : p.cd > 0 ? 1 - p.cd / p.cooldown : 1;
+                const charging = p.ult && p.charge < 100 && !p.active;
                 return (
-                  <button key={p.id} className={`power ${p.active ? 'active' : ''} ${p.cd > 0 && !p.active ? 'cooling' : ''}`} title={`${p.name} — ${p.desc}`} onClick={() => eng.current.usePower(p.id)}>
+                  <button key={p.id} className={`power ${p.ult ? 'ult' : ''} ${p.ult && p.charge >= 100 ? 'ready' : ''} ${p.active ? 'active' : ''} ${(p.cd > 0 || charging) && !p.active ? 'cooling' : ''}`} title={`${p.name} — ${p.desc}`} onClick={() => eng.current.usePower(p.id)}>
                     <span className="ring" style={{ '--p': `${Math.max(0, Math.min(1, frac)) * 360}deg` }} />
                     <span className="pkey mono">{p.key}</span>
                     <span className="pname">{p.name}</span>
-                    <span className="ptime mono">{p.active ? `${p.left.toFixed(1)}s` : p.cd > 0 ? `${Math.ceil(p.cd)}s` : ''}</span>
+                    <span className="ptime mono">{p.active ? `${p.left.toFixed(1)}s` : charging ? `${p.charge}%` : p.cd > 0 ? `${Math.ceil(p.cd)}s` : p.ult ? 'READY' : ''}</span>
                   </button>
                 );
               })}
@@ -601,6 +647,13 @@ export default function GameView({ view, setView, onReady }) {
                 <button className="primary big" onClick={resume}>
                   {inMatch ? 'Resume' : 'Start walking'} <span className="small">click to capture the mouse</span>
                 </button>
+                <div className="field">
+                  <label>
+                    Character{' '}
+                    <span className="muted small">{h.hero?.next ? `· ${heroById(h.hero.next).name} from your next spawn` : `· playing ${h.hero?.name}`}</span>
+                  </label>
+                  <HeroPicker value={h.hero?.next || h.hero?.id || hero} onChange={pickHero} compact />
+                </div>
                 <div className="row">
                   <button onClick={() => setSettingsOpen(true)}>Settings</button>
                   <button onClick={() => setView('plan')}>{h.mapId === 'city' ? 'Map' : 'Floor plan'}</button>
@@ -659,6 +712,11 @@ export default function GameView({ view, setView, onReady }) {
                   <ModePicker value={matchMode} onChange={setMatchMode} />
                 </div>
                 <div className="field">
+                  <label>Character</label>
+                  <HeroPicker value={hero} onChange={pickHero} />
+                  <HeroDetail id={hero} />
+                </div>
+                <div className="field">
                   <label>Bots</label>
                   <div className="seg">
                     {[2, 4, 6, 8].map((n) => (
@@ -685,10 +743,10 @@ export default function GameView({ view, setView, onReady }) {
                       You <span className="muted">· {TEAMS[0].name} team</span>
                     </span>
                   )}
-                  {BOT_CHARACTERS.slice(0, bots).map((c, i) => (
+                  {Array.from({ length: bots }, (_, i) => botCharacter(i)).map((c, i) => (
                     <span key={c.id} className="chip">
                       <i style={{ background: matchMode === 'tdm' ? TEAMS[i % 2 === 0 ? 1 : 0].color : c.color }} />
-                      {c.name} <span className="muted">{WEAPONS[c.weapon].name} · {c.powers.map((p) => POWERS[p].name).join(' + ')}</span>
+                      {c.name} <span className="muted">{c.role} · {WEAPONS[c.weapon].name}</span>
                     </span>
                   ))}
                 </div>
@@ -726,6 +784,10 @@ export default function GameView({ view, setView, onReady }) {
                   </>
                 )}
                 <div className="field">
+                  <label>Character</label>
+                  <HeroPicker value={hero} onChange={pickHero} compact />
+                </div>
+                <div className="field">
                   <label>Bots in a new room</label>
                   <div className="seg">
                     {[0, 2, 4].map((n) => (
@@ -758,6 +820,10 @@ export default function GameView({ view, setView, onReady }) {
                   <label>Map</label>
                   <MapPicker value={mapId} onChange={setMapId} />
                 </div>
+                <div className="field">
+                  <label>Character (try the abilities)</label>
+                  <HeroPicker value={hero} onChange={pickHero} compact />
+                </div>
                 <div className="muted">No enemies. {mapId === 'city' ? 'Walk the streets, go into the shops and climb to the roofs.' : 'Walk every floor, ride the lift, climb the stairs.'} Press V for the see-through blueprint look.</div>
                 <button className="primary big" onClick={() => start('explore')} disabled={!h || h.mapId !== mapId}>
                   Explore {MAPS[mapId].name}
@@ -767,11 +833,12 @@ export default function GameView({ view, setView, onReady }) {
             {tab === 'help' && (
               <>
                 <Controls />
-                <div className="mini-head mono">POWERS</div>
+                <div className="mini-head mono">CHARACTERS</div>
+                <div className="muted small">Each character has two abilities (1, 2) and an ultimate (3 or X) that charges as you deal damage and score kills.</div>
                 <ul className="power-list">
-                  {Object.entries(POWERS).map(([id, p]) => (
-                    <li key={id}>
-                      <kbd>{p.key}</kbd> <b>{p.name}</b> <span className="muted">— {p.desc}</span>
+                  {HEROES.map((x) => (
+                    <li key={x.id}>
+                      <b style={{ color: x.color }}>{x.name}</b> <span className="muted">({x.role})</span> — {x.abilities.map((id) => POWERS[id].name).join(', ')}; ultimate {POWERS[x.ult].name}
                     </li>
                   ))}
                 </ul>

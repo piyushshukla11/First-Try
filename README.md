@@ -2,8 +2,8 @@
 
 A first-person arena shooter with powers (React + Three.js). Two maps: **Halden Tower**, a fully
 walkable nine-level glass tower, and **Kessler District**, a city block with streets, shops you can
-walk into and rooftops. Fighters can see through walls, phase through them, blink past barriers and
-turn invisible. Play free-for-all or team deathmatch, against bots or online with up to 6 friends.
+walk into and rooftops. Six characters, each with two abilities and an ultimate: see through walls,
+phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all or team deathmatch, against bots or online with up to 6 friends.
 
 ```bash
 npm install
@@ -86,6 +86,24 @@ visit after that takes about a minute to wake up.
 - Spawns: in the city, Red starts in the west half and Blue in the east; in the tower, Red in the west
   wing and Blue in the east wing (any floor). Spawns avoid enemies.
 - HUD: team scores and the clock at the top, a two-column team scoreboard on Tab, team-coloured kill feed.
+
+## Characters (`src/game/actors/characters.js`, abilities in `powers.js`, effects in `sim.js`)
+
+Pick a character before a match (or from the pause menu: it applies from your next spawn).
+Keys: **1** and **2** abilities, **3** or **X** ultimate. Ultimates charge from damage dealt, kills and time.
+
+| Character | Ability 1 | Ability 2 | Ultimate |
+|---|---|---|---|
+| Lumen (recon) | X-Ray | Pulse: reveals enemies within 30 m to your team | Overwatch: team-wide X-Ray |
+| Shade (infiltrator) | Phase | Blink | Veilwalk: Phase and Cloak together |
+| Magpie (trickster) | Cloak | Decoy: a running copy that draws fire | Vanish: firing doesn't break it |
+| Bulwark (defender) | Barrier: a 3 m wall | Fortify: 40% less damage | Bunker: walls on four sides |
+| Kestrel (mobility) | Leap: high enough to reach a roof | Shockwave: knock back + damage | Skyfall: leap and slam |
+| Mender (support) | Mend: healing field | Haste: +45% speed for nearby team | Lifeline: heal the team to full |
+
+Bots play the same characters and use their abilities. Online, the server applies abilities (damage,
+healing, walls) and relays them so every player sees the same walls, decoys and fields.
+`tests/abilities.test.mjs` checks each ability does what it says.
 
 ## Feel and connection
 
