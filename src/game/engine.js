@@ -179,6 +179,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     bob: 0,
     prompt: null,
     feed: [],
+    chat: [],
     hitAt: -9,
     hurtAt: -9,
     blinkAt: -9,
@@ -203,8 +204,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   const levelOf = (a) => world.floorOf(a.body.y);
 
   // ------------------------------------------------------------ input
+  const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
   const onKeyDown = (e) => {
-    if (S.view !== 'fp') return;
+    if (S.view !== 'fp' || typing()) return;
     if (['Space', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     S.keys.add(e.code);
@@ -1041,7 +1043,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       phase: active(player, 'phase', now),
       cloak: active(player, 'cloak', now),
       xray: active(player, 'xray', now),
-      online: net || S.netStatus === 'reconnecting' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null } : null,
+      online: net || S.netStatus === 'reconnecting' || S.netStatus === 'switching map' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null, host: !!S.host, bots: S.roomBots ?? 0, vote: S.vote ? { ...S.vote, mine: S.myVote ?? null } : null } : null,
+      chat: S.chat.map((c) => ({ ...c, age: tnow - c.t })),
       board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.teams ? a.team ?? null : null, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
       stats: settings.stats ? { fps: S.fps || 0, ping: net ? S.ping ?? null : null, calls: renderer.info.render.calls, quality: settings.quality } : null,
       notice: S.notice && tnow - S.notice.t < 4000 ? S.notice.text : null,
@@ -1136,8 +1139,29 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       },
       onSnap: applySnap,
       onPing: (ms) => (S.ping = S.ping == null ? ms : Math.round(S.ping * 0.6 + ms * 0.4)),
+      onChat: (m) => {
+        S.chat.push({ t: performance.now(), from: m.from, team: m.team, teamOnly: m.teamOnly, text: m.text, you: m.fromId === myId });
+        if (S.chat.length > 30) S.chat.shift();
+        if (m.fromId !== myId) audio.sfx('switch');
+      },
+      onNotice: (m) => (S.notice = { text: m.text, t: performance.now() }),
+      onMapChange: (m) => {
+        // the room moves on to another map or mode: everyone reconnects to the new match
+        S.mapChange = { map: m.map, mode: m.mode };
+        S.netStatus = 'switching map';
+      },
       onFull: (m) => (S.netStatus = `room full (${m.max} players)`),
       onClose: (wasOpen) => {
+        if (S.mapChange) {
+          const mc = S.mapChange;
+          S.mapChange = null;
+          const j = { ...S.lastJoin, map: mc.map, mode: mc.mode };
+          if (mc.map !== world.id) {
+            leaveOnline();
+            onWrongMap?.(j);
+          } else setTimeout(() => goOnline(j), 300);
+          return;
+        }
         if (!['online', 'connecting', 'reconnecting'].includes(S.netStatus)) return;
         // dropped: try again (the server keeps your score for a while)
         const next = wasOpen ? 1 : retry + 1; // a connection that worked starts the count again
@@ -1172,6 +1196,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     const t = performance.now();
     S.netPlayers = m.n;
     if (m.m) {
+      S.host = m.m.host === myId;
+      S.roomBots = m.m.bots;
+      S.vote = m.m.vote || null;
+      if (!S.vote) S.myVote = null;
       const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
       const tdm = isTeamMode(m.m.mode);
       if (m.m.pts && sim.points.length === m.m.pts.length) {
@@ -1230,6 +1258,11 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       }
       a.fx = a.fx || {};
       a.fx.cloak = cloak ? Infinity : 0;
+      const tm = team >= 0 ? team : null;
+      if (tm !== a.team) {
+        a.team = tm; // switched sides: new colours
+        dropFigure(a);
+      }
       a.ult = ult;
       a.moving = moving;
       a.weapon = weapon;
@@ -1272,6 +1305,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       } else if (e.k === 'gren' && e.by !== myId) {
         const who = proxies.get(e.by);
         if (who) sim.throwGrenade(who, e.kind, { x: e.x, y: e.y, z: e.z }, { x: e.vx, y: e.vy, z: e.vz }, { replica: true });
+      } else if (e.k === 'teamswitch') {
+        S.feed.push({ t, killer: e.name, victim: `joined ${TEAMS[e.team]?.name || ''}`, note: true, kt: e.team });
+        if (S.feed.length > 6) S.feed.shift();
       } else if (e.k === 'pt') {
         pointNews(e.id, e.team, e.from);
       } else if (e.k === 'kb' && e.to === myId && player.alive) {
@@ -1556,6 +1592,13 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     usePower,
     setHero,
     setLoadout,
+    sendChat: (text, team = false) => net?.send({ t: 'chat', text, team }),
+    switchTeam: () => net && player.team != null && net.send({ t: 'team', team: 1 - player.team }),
+    hostApply: (o) => net?.send({ t: 'host', map: o.map, mode: o.mode, bots: o.bots }),
+    castVote: (i) => {
+      S.myVote = i;
+      net?.send({ t: 'vote', i });
+    },
     getHero: () => player.nextHero || player.char.heroId,
     toggleLook: () => (S.xrayLook = !S.xrayLook),
     goOnline,

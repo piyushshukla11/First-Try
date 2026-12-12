@@ -271,3 +271,17 @@ td.ping { font-size: 11px; padding-left: 10px; }
 .point-tag { position: absolute; left: 0; top: 0; padding: 1px 7px; border: 2px solid; border-radius: 6px; font: 800 13px ui-sans-serif, system-ui; background: rgba(8, 9, 11, 0.55); pointer-events: none; white-space: nowrap; }
 .fx.blind { background: #fffdf5; transition: opacity 0.1s linear; z-index: 45; }
 .loadout { display: flex; flex-direction: column; gap: 5px; }
+
+/* chat, room panel, vote */
+.chatbox { position: absolute; left: 14px; bottom: 175px; width: 380px; z-index: 30; display: flex; flex-direction: column; gap: 3px; }
+.chatline { font-size: 13px; padding: 3px 8px; border-radius: 6px; background: rgba(8, 9, 11, 0.55); color: #e5e7eb; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.chatline.you b { text-decoration: underline; }
+.chatinput { margin-top: 4px; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(8, 9, 11, 0.8); color: #fff; font-size: 13px; outline: none; }
+.roomlist { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+.chip.you { outline: 1px solid rgba(255, 255, 255, 0.5); }
+.hostbox { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); }
+.vote { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
+.vote button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); cursor: pointer; }
+.vote button.on { border-color: #fde68a; background: rgba(253, 230, 138, 0.12); }
+.vote .votes { margin-left: auto; font-weight: 700; }
+.pausecard { max-height: 92vh; overflow: auto; }

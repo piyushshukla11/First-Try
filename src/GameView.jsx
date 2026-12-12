@@ -206,7 +206,7 @@ function Controls() {
         <Key k="E" />/<Key k="Q" /> up/down at the lift or a stair (or walk the steps)
       </div>
       <div>
-        <Key k="Tab" /> scores · <Key k="Esc" /> menu · <Key k="F3" /> frame rate
+        <Key k="Tab" /> scores · <Key k="Esc" /> menu · <Key k="F3" /> frame rate · online: <Key k="Enter" /> chat, <Key k="T" /> team chat
       </div>
     </div>
   );
@@ -245,6 +245,10 @@ export default function GameView({ view, setView, onReady }) {
   const map = useRef(null);
   const eng = useRef(null);
   const [hud, setHud] = useState(null);
+  const hudRef = useRef(null);
+  hudRef.current = hud;
+  const [chat, setChat] = useState(null); // open chat input: { team, text }
+  const [hostOpts, setHostOpts] = useState(null);
   const [board, setBoard] = useState(false);
   const [tab, setTab] = useState(() => (new URLSearchParams(location.search).get('room') ? 'online' : 'play'));
   const [bots, setBots] = useState(6);
@@ -300,6 +304,12 @@ export default function GameView({ view, setView, onReady }) {
       if (e.code === 'Tab' && view === 'fp') {
         e.preventDefault();
         setBoard(true);
+      }
+      // chat: Enter for everyone, T for your team (online, while playing)
+      const typingNow = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+      if (view === 'fp' && !typingNow && hudRef.current?.online?.status === 'online' && (e.code === 'Enter' || e.code === 'KeyT')) {
+        e.preventDefault();
+        setChat({ team: e.code === 'KeyT' && hudRef.current?.team != null, text: '' });
       }
     };
     const up = (e) => e.code === 'Tab' && setBoard(false);
@@ -620,6 +630,39 @@ export default function GameView({ view, setView, onReady }) {
             <Key k="Esc" /> menu {battle && <> · <Key k="Tab" /> scores</>} {!battle && <> · <Key k="V" /> x-ray walls · <Key k="PgUp" />/<Key k="PgDn" /> floors</>}
           </div>
 
+          {online && (chat || h.chat.some((c) => c.age < 12000)) && (
+            <div className="chatbox">
+              {(chat ? h.chat.slice(-8) : h.chat.filter((c) => c.age < 12000).slice(-5)).map((c, i) => (
+                <div key={i} className={`chatline ${c.you ? 'you' : ''}`}>
+                  {c.teamOnly && <span className="muted">[team] </span>}
+                  <b style={{ color: c.team != null ? TEAMS[c.team].soft : undefined }}>{c.from}:</b> {c.text}
+                </div>
+              ))}
+              {chat && (
+                <input
+                  className="chatinput"
+                  autoFocus
+                  maxLength={140}
+                  placeholder={chat.team ? 'Message your team… (Enter to send, Esc to cancel)' : 'Message everyone… (Enter to send, Esc to cancel)'}
+                  value={chat.text}
+                  onChange={(e) => setChat({ ...chat, text: e.target.value })}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      if (chat.text.trim()) eng.current.sendChat(chat.text.trim(), chat.team);
+                      setChat(null);
+                      e.target.blur();
+                    } else if (e.key === 'Escape') {
+                      setChat(null);
+                      e.target.blur();
+                    }
+                  }}
+                  onBlur={() => setChat(null)}
+                />
+              )}
+            </div>
+          )}
+
           {battle && (board || !h.alive) && !over && (
             <div className={`panel board ${h.match?.ts ? 'wide' : ''}`}>
               <div className="mini-head mono">
@@ -682,7 +725,21 @@ export default function GameView({ view, setView, onReady }) {
                 </table>
                 )}
                 {online ? (
-                  <div className="muted small">Next match in {h.match.restartIn ?? 0}s</div>
+                  <>
+                    {online.vote && (
+                      <div className="vote">
+                        <div className="mini-head mono">VOTE FOR THE NEXT MATCH</div>
+                        {online.vote.options.map((o, i) => (
+                          <button key={i} className={online.vote.mine === i ? 'on' : ''} onClick={() => eng.current.castVote(i)}>
+                            <b>{MAPS[o.map]?.name}</b> <span className="muted">· {MODES[o.mode]?.name}</span>
+                            {i === 0 && <span className="muted small"> (again)</span>}
+                            <span className="mono votes">{online.vote.counts[i] || 0}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="muted small">Next match in {h.match.restartIn ?? 0}s</div>
+                  </>
                 ) : (
                   <div className="row">
                     <button className="primary" onClick={() => eng.current.restart()}>
@@ -703,6 +760,58 @@ export default function GameView({ view, setView, onReady }) {
                 <button className="primary big" onClick={resume}>
                   {inMatch ? 'Resume' : 'Start walking'} <span className="small">click to capture the mouse</span>
                 </button>
+                {online && online.status === 'online' && (
+                  <div className="field roompanel">
+                    <label>
+                      Room “{online.room}” <span className="muted small">· {online.players}/6 players{online.host ? ' · you are the host' : ''}</span>
+                    </label>
+                    <div className="roomlist">
+                      {h.board
+                        .filter((r) => r.ping != null || r.you)
+                        .map((r) => (
+                          <span key={r.name} className={`chip ${r.you ? 'you' : ''}`}>
+                            <i style={{ background: r.team != null ? TEAMS[r.team].color : '#e5e5e5' }} />
+                            {r.name} <span className="muted">{r.ping != null ? `${r.ping} ms` : ''}</span>
+                          </span>
+                        ))}
+                    </div>
+                    <div className="row">
+                      {h.team != null && (
+                        <button onClick={() => eng.current.switchTeam()}>
+                          Switch to {TEAMS[1 - h.team].name}
+                        </button>
+                      )}
+                      {online.host && !hostOpts && (
+                        <button onClick={() => setHostOpts({ map: h.mapId, mode: h.match?.mode || 'ffa', bots: online.bots })}>Change map / mode</button>
+                      )}
+                    </div>
+                    {online.host && hostOpts && (
+                      <div className="hostbox">
+                        <MapPicker value={hostOpts.map} onChange={(m) => setHostOpts({ ...hostOpts, map: m })} />
+                        <ModePicker value={hostOpts.mode} onChange={(m) => setHostOpts({ ...hostOpts, mode: m })} />
+                        <div className="seg">
+                          {[0, 2, 4, 6].map((n) => (
+                            <button key={n} className={hostOpts.bots === n ? 'on' : ''} onClick={() => setHostOpts({ ...hostOpts, bots: n })}>
+                              {n} bots
+                            </button>
+                          ))}
+                        </div>
+                        <div className="row">
+                          <button
+                            className="primary"
+                            onClick={() => {
+                              eng.current.hostApply(hostOpts);
+                              setHostOpts(null);
+                            }}
+                          >
+                            Apply · new match for everyone
+                          </button>
+                          <button onClick={() => setHostOpts(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="field">
                   <label>
                     Character{' '}

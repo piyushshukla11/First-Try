@@ -1,5 +1,5 @@
 // Thin WebSocket client for online matches (see server/server.js for the protocol).
-export function connectNet({ room, name, bots, map, mode, hero, onWelcome, onSnap, onClose, onFull, onPing }) {
+export function connectNet({ room, name, bots, map, mode, hero, onWelcome, onSnap, onClose, onFull, onPing, onChat, onMapChange, onNotice }) {
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   const ws = new WebSocket(url);
   let open = false;
@@ -16,6 +16,9 @@ export function connectNet({ room, name, bots, map, mode, hero, onWelcome, onSna
     else if (m.t === 'snap') onSnap?.(m);
     else if (m.t === 'full') onFull?.(m);
     else if (m.t === 'pong') onPing?.(Math.round(performance.now() - m.c));
+    else if (m.t === 'chat') onChat?.(m);
+    else if (m.t === 'mapchange') onMapChange?.(m);
+    else if (m.t === 'notice') onNotice?.(m);
   };
   ws.onclose = () => {
     clearInterval(pinger);

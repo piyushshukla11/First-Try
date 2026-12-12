@@ -19,14 +19,16 @@ await new Promise((res, rej) => {
 });
 const api = async (code) => (await fetch(`http://localhost:${PORT}/api/room?code=${code}`)).json();
 
-function client(join) {
-  const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
+function client(join, port = PORT) {
+  const ws = new WebSocket(`ws://localhost:${port}/ws`);
   const c = { ws, snaps: [], welcome: null, pong: null, last: null };
   ws.on('message', (d) => {
     const m = JSON.parse(d);
     if (m.t === 'welcome') c.welcome = m;
     if (m.t === 'snap') c.last = m;
     if (m.t === 'pong') c.pong = m;
+    if (m.t === 'chat') (c.chats ??= []).push(m);
+    if (m.t === 'mapchange') c.mapchange = m;
   });
   c.ready = new Promise((r) => ws.on('open', () => (ws.send(JSON.stringify({ t: 'join', ...join })), r())));
   c.send = (m) => ws.send(JSON.stringify(m));
@@ -126,6 +128,37 @@ try {
   await A2.until(() => A2.row(A2.welcome.id));
   ok(A2.welcome?.name === 'Alpha' && A2.welcome?.team === 0 && A2.row(A2.welcome.id)?.[11] === 1, 'a reconnecting player keeps name, team and kills');
 
+  // chat: everyone, and team-only (Alpha and Charlie are Red, Bravo is Blue)
+  A2.send({ t: 'chat', text: 'hello all' });
+  await B.until(() => B.chats?.some((m) => m.text === 'hello all'));
+  ok(B.chats?.some((m) => m.text === 'hello all' && m.from === 'Alpha'), 'chat reaches everyone');
+  await sleep(700);
+  A2.send({ t: 'chat', text: 'push B', team: true });
+  await C.until(() => C.chats?.some((m) => m.text === 'push B'));
+  await sleep(300);
+  ok(C.chats?.some((m) => m.text === 'push B' && m.teamOnly) && !B.chats?.some((m) => m.text === 'push B'), 'team chat reaches only the team');
+
+  // switching team is refused when it would make teams uneven, allowed when it wouldn't
+  B.send({ t: 'team', team: 0 });
+  await sleep(400);
+  ok(B.row(B.welcome.id)?.[16] === 1, 'cannot switch to the bigger team');
+  C.send({ t: 'team', team: 1 });
+  await C.until(() => C.row(C.welcome.id)?.[16] === 1);
+  ok(C.row(C.welcome.id)?.[16] === 1, 'can switch to the smaller team');
+
+  // the host (first player in the room) changes the map: everyone is told and reconnects
+  ok(B.last?.m?.host === A2.welcome.id || B.last?.m?.host === B.welcome.id, 'the room has a host');
+  const host = [A2, B, C].find((c) => c.welcome.id === B.last.m.host);
+  const guest = [A2, B, C].find((c) => c !== host);
+  guest.send({ t: 'host', map: 'tower', mode: 'ffa', bots: 0 });
+  await sleep(400);
+  ok(!guest.mapchange, 'only the host can change the map');
+  host.send({ t: 'host', map: 'tower', mode: 'ffa', bots: 2 });
+  await guest.until(() => guest.mapchange);
+  ok(guest.mapchange?.map === 'tower' && guest.mapchange?.mode === 'ffa', 'the host can change map and mode for everyone');
+  const after = await api('srvtest');
+  ok(after.map === 'tower' && after.mode === 'ffa', 'the room now plays the new map');
+
   // a Domination room: three points in the snapshot
   const D = client({ room: 'domtest', name: 'Delta', bots: 2, map: 'city', mode: 'dom' });
   await D.ready;
@@ -134,6 +167,20 @@ try {
   D.ws.close();
 
   for (const c of [A2, B, C]) c.ws.close();
+
+  // end of a match: a vote on what's next; the most votes wins (a short-match server for this)
+  const PORT2 = PORT + 1;
+  const srv2 = spawn(process.execPath, ['server/server.js'], { cwd: root, env: { ...process.env, PORT: String(PORT2), MATCH_SECONDS: '2', MATCH_BREAK: '2' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((res) => srv2.stdout.on('data', (d) => String(d).includes('server on') && res()));
+  const V = client({ room: 'votetest', name: 'Victor', bots: 0, map: 'city', mode: 'ffa' }, PORT2);
+  await V.ready;
+  await V.until(() => V.last?.m?.vote, 8000);
+  const vote = V.last?.m?.vote;
+  ok(vote?.options?.length === 3 && vote.options[0].map === 'city' && vote.options[0].mode === 'ffa', 'when a match ends, three choices are offered (the first is the same again)');
+  V.send({ t: 'vote', i: 1 });
+  await V.until(() => V.mapchange, 8000);
+  ok(V.mapchange?.map === vote.options[1].map && V.mapchange?.mode === vote.options[1].mode, 'the choice with the most votes is played next');
+  srv2.kill();
   await sleep(400);
   ok((await api('srvtest')).exists === true, 'an empty room is kept for a minute (so people can rejoin)');
 } catch (e) {

@@ -206,5 +206,14 @@ Open the page, type a name and a room code, press **Join** and share the invite 
 shows what a room is playing, from `GET /api/room?code=<code>`). Each player moves themselves, while the server decides health, kills, respawns
 and bot behaviour (`server/server.js`).
 
+In a room:
+- **Chat**: Enter talks to everyone, T to your team (team modes). Messages fade after a few seconds.
+- **Room panel** in the pause menu: who is in the room (team colour, ping), **Switch team** (allowed when it
+  doesn't make the teams uneven), and for the **host** (the first player in the room) a **Change map / mode**
+  box: map, mode and bots; applying it starts a new match and everyone reconnects to it, loading the new
+  map if needed.
+- **Map vote**: when a match ends, the results screen offers three choices for the next match (this one
+  again and two others); the most votes wins, ties keep the same.
+
 To let friends outside your network in, put a public HTTPS address in front of the port, e.g.
 `cloudflared tunnel --url http://localhost:8090` or `tailscale funnel 8090`.

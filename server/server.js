@@ -16,7 +16,8 @@ import { STOREY } from '../src/game/constants.js';
 
 const PORT = +(process.env.PORT || 8080);
 const MAX_PLAYERS = 6;
-const MATCH = { limit: 25, teamLimit: 50, seconds: 600, intermission: 12 };
+// match length and the break between matches (overridable for tests: MATCH_SECONDS, MATCH_BREAK)
+const MATCH = { limit: 25, seconds: +process.env.MATCH_SECONDS || 600, intermission: +process.env.MATCH_BREAK || 12 };
 const TICK = 1 / 30;
 const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -68,8 +69,10 @@ class Room {
     const { world, nav } = getMap(this.map);
     this.world = world;
     this.sim = new GameSim(world, nav, { localPlayer: false });
-    this.sim.setBattle(true, Math.max(0, Math.min(8, bots | 0)), { mode: this.mode });
-    this.clients = new Map(); // ws -> actor
+    this.botCount = Math.max(0, Math.min(8, bots | 0));
+    this.sim.setBattle(true, this.botCount, { mode: this.mode });
+    this.vote = null; // between matches: { options: [{ map, mode }], votes: Map(actor id -> option) }
+    this.clients = new Map(); // ws -> actor (the first one is the host)
     this.recent = new Map(); // name -> score of players who dropped, for reconnects
     this.matchNo = 1;
     this.events = [];
@@ -139,6 +142,62 @@ class Room {
     }
   }
 
+  get hostId() {
+    return this.clients.values().next().value?.id ?? null;
+  }
+
+  // Change map / mode / bots: a fresh match; every player reconnects (loading the new map if needed).
+  switchTo(map, mode, bots = this.botCount) {
+    this.map = MAPS[map] ? map : this.map;
+    this.mode = MODES[mode] ? mode : this.mode;
+    this.botCount = Math.max(0, Math.min(8, bots | 0));
+    const { world, nav } = getMap(this.map);
+    this.world = world;
+    this.sim = new GameSim(world, nav, { localPlayer: false });
+    this.sim.setBattle(true, this.botCount, { mode: this.mode });
+    this.match = { endsAt: this.sim.now + MATCH.seconds, over: false, restartAt: 0, winner: null, winnerId: null };
+    this.matchNo++;
+    this.recent.clear();
+    this.vote = null;
+    this.events = [];
+    const msg = JSON.stringify({ t: 'mapchange', map: this.map, mode: this.mode });
+    const socks = [...this.clients.keys()];
+    this.clients.clear();
+    for (const ws of socks) {
+      if (ws.readyState === 1) ws.send(msg);
+      ws.close(4000, 'map change');
+    }
+    clearTimeout(this.closeTimer);
+    this.closeTimer = setTimeout(() => {
+      if (this.clients.size) return;
+      clearInterval(this.timer);
+      rooms.delete(this.code);
+      console.log(`room "${this.code}" closed`);
+    }, 60000);
+    console.log(`[${this.code}] now playing ${this.map} · ${this.mode} · ${this.botCount} bots`);
+  }
+
+  // three choices for the next match: this one again, and two others
+  voteOptions() {
+    const all = [];
+    for (const map of Object.keys(MAPS)) for (const mode of Object.keys(MODES)) if (map !== this.map || mode !== this.mode) all.push({ map, mode });
+    all.sort(() => Math.random() - 0.5);
+    // prefer one with the other map and one with this map
+    const other = all.find((o) => o.map !== this.map);
+    const same = all.find((o) => o.map === this.map);
+    return [{ map: this.map, mode: this.mode }, ...[other, same].filter(Boolean)].slice(0, 3);
+  }
+
+  voteCounts() {
+    const c = this.vote ? this.vote.options.map(() => 0) : [];
+    if (this.vote) for (const i of this.vote.votes.values()) c[i]++;
+    return c;
+  }
+
+  send(a, msg) {
+    if (a.ws?.readyState === 1) a.ws.send(JSON.stringify(msg));
+  }
+
   spawnMsg(a) {
     return { x: r2(a.x), y: r2(a.body.y), z: r2(a.z), yaw: r2(a.yaw) };
   }
@@ -178,6 +237,31 @@ class Room {
       if (a.fx) a.fx.cloak = 0;
       const L = this.world.floorOf(a.body.y);
       for (const b of sim.bots) if (b.alive && Math.hypot(b.x - a.x, b.z - a.z) < 24) b.brain.hear(a.x, a.z, L, sim.now);
+    } else if (m.t === 'chat') {
+      // text chat: everyone, or your team only
+      const text = String(m.text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 140);
+      if (!text || Date.now() - (a.chatAt || 0) < 600) return;
+      a.chatAt = Date.now();
+      const teamOnly = !!m.team && isTeamMode(this.mode) && a.team != null;
+      const msg = { t: 'chat', from: a.name, fromId: a.id, team: a.team ?? null, teamOnly, text };
+      for (const o of this.clients.values()) if (!teamOnly || o.team === a.team) this.send(o, msg);
+    } else if (m.t === 'team') {
+      // switch sides, if that doesn't make the teams uneven
+      if (!isTeamMode(this.mode) || (m.team !== 0 && m.team !== 1) || m.team === a.team) return;
+      const n = [0, 0];
+      for (const o of sim.actors) if (o !== a && o.team != null) n[o.team]++;
+      if (n[m.team] > n[1 - m.team]) return this.send(a, { t: 'notice', text: `${m.team ? 'Blue' : 'Red'} already has more players` });
+      a.team = m.team;
+      a.alive = false;
+      a.respawnAt = sim.now + 1;
+      this.events.push({ k: 'teamswitch', name: a.name, team: a.team });
+    } else if (m.t === 'host') {
+      // the host changes the room: map, mode, bots (starts a new match)
+      if (a.id !== this.hostId) return;
+      this.switchTo(m.map, m.mode, m.bots ?? this.botCount);
+    } else if (m.t === 'vote') {
+      if (!this.vote || !(m.i >= 0 && m.i < this.vote.options.length)) return;
+      this.vote.votes.set(a.id, m.i | 0);
     } else if (m.t === 'gren') {
       // a thrown grenade: the server's copy is the one that does damage
       if (!a.alive || this.match.over || ![m.x, m.y, m.z, m.vx, m.vy, m.vz].every(Number.isFinite)) return;
@@ -225,17 +309,30 @@ class Room {
         if (Math.max(r, b) >= MODES[this.mode].online || sim.now >= mt.endsAt) {
           const win = r === b ? null : r > b ? 0 : 1;
           Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: win == null ? 'Draw' : ['Red', 'Blue'][win], winnerTeam: win, winnerId: null });
+          this.vote = { options: this.voteOptions(), votes: new Map() };
           console.log(`[${this.code}] match over, ${mt.winner} (${r}-${b})`);
         }
       } else {
         const top = [...sim.actors].sort((x, y) => y.kills - x.kills)[0];
         if (top && (top.kills >= MATCH.limit || sim.now >= mt.endsAt)) {
           Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: top.name, winnerId: top.id, winnerTeam: null });
+          this.vote = { options: this.voteOptions(), votes: new Map() };
           console.log(`[${this.code}] match over, ${top.name} wins with ${top.kills}`);
         }
       }
     } else {
       sim.now += TICK;
+      if (sim.now >= mt.restartAt && this.vote) {
+        // the vote decides what is next (ties and no votes: the same again)
+        const counts = this.voteCounts();
+        const best = counts.indexOf(Math.max(...counts));
+        const pick = this.vote.options[counts[best] > 0 ? best : 0];
+        this.vote = null;
+        if (pick.map !== this.map || pick.mode !== this.mode) {
+          this.switchTo(pick.map, pick.mode);
+          return;
+        }
+      }
       if (sim.now >= mt.restartAt) {
         // new match: reset scores, respawn everyone
         sim.teamScore = [0, 0];
@@ -291,7 +388,7 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const m = { mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const m = { host: this.hostId, bots: this.botCount, vote: this.vote ? { options: this.vote.options, counts: this.voteCounts() } : null, mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
     const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);
