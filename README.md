@@ -138,23 +138,26 @@ healing, walls) and relays them so every player sees the same walls, decoys and 
 Click to lock the mouse (or click-drag) · WASD/arrows walk · Shift run · Space jump · E/Q up/down at lift or
 stairs · Click fire · right-click aim · R reload · 5–9 / wheel guns · 1–4 powers · Tab scoreboard · Esc releases the mouse.
 
-## Weapons (`src/game/actors/weapons.js`)
+## Weapons and grenades (`src/game/actors/weapons.js`)
 
-Switch with **5–9** or the mouse wheel; **right-click** aims (the sniper gets a scope). Ammo is limited:
-each gun has a magazine and a reserve. Reloading (R, or automatic when the magazine empties) moves rounds
-from the reserve. White **ammo crates** (6 per floor, shown on the minimap) refill every reserve, then
-cool down for 25 s. Respawning refills everything.
+- **Loadout**: one main gun (Rifle, SMG, Shotgun or Sniper) on **5**, the Pistol on **6**, and two grenades
+  of one kind on **G**. Pick it in the menu or the pause menu (from your next spawn). Ammo crates refill
+  reserves and grenades.
+- **Frag**: bounces off walls and floors, goes off after 2.2 s: up to 110 damage within 6.5 m (needs a clear
+  line; no friendly fire; half damage to yourself), shakes the view nearby.
+- **Flash**: goes off after 1.4 s and blinds whoever is looking toward it (up to 2.6 s; much less if facing
+  away). Blinded bots can't see or shoot.
+- **Recoil patterns**: automatic guns climb for the first shots, then drift side to side in the same pattern
+  every burst, and the spread opens slightly. Aiming and crouching steady it.
+- Bots throw grenades at enemies in the open and at the last place they saw someone duck behind cover.
 
-| Key | Gun | Fire | Magazine / reserve | Damage (body / head) |
-| --- | --- | --- | --- | --- |
-| 5 | Rifle | auto, 9/s | 30 / 90 | 22 / 55 |
-| 6 | SMG | auto, 15/s | 32 / 128 | 13 / 30, inaccurate on the move |
-| 7 | Shotgun | pump | 6 / 24 | 9 pellets × 11 / 16, short range |
-| 8 | Sniper | bolt | 5 / 20 | 75 / 150, accurate only when scoped |
-| 9 | Pistol | semi | 12 / 60 | 24 / 60 |
-
-Bots each carry one gun (shotgun bots rush you, the sniper hangs back). After spawning you are immune
-for 1.5 s. In online games the server caps reported damage per weapon and rate-limits hits.
+| Weapon | Mag / reserve | Fire | Damage body / head |
+|---|---|---|---|
+| Rifle | 30 / 90 | auto | 22 / 55 |
+| SMG | 32 / 128 | auto | 13 / 30 |
+| Shotgun | 6 / 24 | one per click | 9 × 11 / 16 |
+| Sniper | 5 / 20 | one per click, scope | 75 / 150 |
+| Pistol | 12 / 60 | one per click | 24 / 60 |
 
 ## Powers (`src/game/actors/powers.js`)
 

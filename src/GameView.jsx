@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createGame } from './game/engine.js';
 import { POWERS } from './game/actors/powers.js';
 import { HEROES, heroById, botCharacter } from './game/actors/characters.js';
-import { WEAPONS, LOADOUT } from './game/actors/weapons.js';
+import { WEAPONS, PRIMARIES, GRENADES } from './game/actors/weapons.js';
 import { MAPS, MAP_IDS, MODES, TEAMS, isTeamMode } from './game/maps.js';
 import { roomInfo } from './game/net.js';
 
@@ -52,6 +52,30 @@ function HeroDetail({ id }) {
     </div>
   );
 }
+
+function LoadoutPicker({ value, onChange }) {
+  return (
+    <div className="loadout">
+      <div className="seg">
+        {PRIMARIES.map((id) => (
+          <button key={id} className={value.primary === id ? 'on' : ''} onClick={() => onChange({ ...value, primary: id })} title={`${WEAPONS[id].mag} rounds, ${WEAPONS[id].auto ? 'automatic' : 'one shot per click'}`}>
+            {WEAPONS[id].name}
+          </button>
+        ))}
+      </div>
+      <div className="seg">
+        {Object.entries(GRENADES).map(([id, g]) => (
+          <button key={id} className={value.grenade === id ? 'on' : ''} onClick={() => onChange({ ...value, grenade: id })} title={g.desc}>
+            {g.name} grenade
+          </button>
+        ))}
+      </div>
+      <div className="muted small">+ Pistol. {GRENADES[value.grenade].desc} Two per life; ammo crates give them back.</div>
+    </div>
+  );
+}
+
+const weaponName = (id) => WEAPONS[id]?.name || GRENADES[id]?.name || POWERS[id]?.name || id || '—';
 
 function MapPicker({ value, onChange }) {
   return (
@@ -173,7 +197,7 @@ function Controls() {
         <Key k="Click" /> fire · <Key k="RMB" /> aim · <Key k="R" /> reload
       </div>
       <div>
-        <Key k="5" />–<Key k="9" /> or wheel: weapons
+        <Key k="5" /> main gun · <Key k="6" /> pistol · wheel: switch · <Key k="G" /> grenade
       </div>
       <div>
         <Key k="1" /> <Key k="2" /> abilities · <Key k="3" /> or <Key k="X" /> ultimate
@@ -194,6 +218,21 @@ export default function GameView({ view, setView, onReady }) {
   const [roomState, setRoomState] = useState(null);
   const [hero, setHeroState] = useState(() => (HEROES.some((x) => x.id === localStorage.getItem('phaseline-hero')) ? localStorage.getItem('phaseline-hero') : HEROES[0].id));
   const heroRef = useRef(hero);
+  const [loadout, setLoadoutState] = useState(() => {
+    try {
+      const l = JSON.parse(localStorage.getItem('phaseline-loadout') || '{}');
+      return { primary: PRIMARIES.includes(l.primary) ? l.primary : 'rifle', grenade: GRENADES[l.grenade] ? l.grenade : 'frag' };
+    } catch {
+      return { primary: 'rifle', grenade: 'frag' };
+    }
+  });
+  const loadoutRef = useRef(loadout);
+  const pickLoadout = (l) => {
+    setLoadoutState(l);
+    loadoutRef.current = l;
+    localStorage.setItem('phaseline-loadout', JSON.stringify(l));
+    eng.current?.setLoadout(l.primary, l.grenade);
+  };
   const pickHero = (id) => {
     setHeroState(id);
     heroRef.current = id;
@@ -238,6 +277,7 @@ export default function GameView({ view, setView, onReady }) {
     eng.current = e;
     window.__phaseline = e;
     e.setHero(heroRef.current);
+    e.setLoadout(loadoutRef.current.primary, loadoutRef.current.grenade);
     onReady(e);
     const j = pendingJoin.current;
     if (j && j.map === mapId) {
@@ -367,6 +407,7 @@ export default function GameView({ view, setView, onReady }) {
               <i />
             </div>
           )}
+          {h.blind > 0 && <div className="fx blind" style={{ opacity: h.blind }} />}
           {h.phase && <div className="fx phase" />}
           {h.cloak && <div className="fx cloak" />}
           {h.xray && <div className="fx xray" />}
@@ -481,7 +522,7 @@ export default function GameView({ view, setView, onReady }) {
                     <>
                       <b style={{ color: teamColor(f.kt) }}>{f.killer}</b>{' '}
                       <span className="muted small">
-                        [{f.weapon ? WEAPONS[f.weapon]?.name || f.weapon : '—'}
+                        [{weaponName(f.weapon)}
                         {f.head ? ' · head' : ''}]
                       </span>{' '}
                       <span style={{ color: teamColor(f.vt) }}>{f.victim}</span>
@@ -566,6 +607,11 @@ export default function GameView({ view, setView, onReady }) {
                     <span className="mono">{w.key}</span> {w.name}
                   </div>
                 ))}
+                {h.grenade && (
+                  <div className={`slot ${h.grenade.count === 0 ? 'out' : ''}`} title={GRENADES[h.grenade.kind].desc}>
+                    <span className="mono">G</span> {h.grenade.name} ×{h.grenade.count}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -664,6 +710,14 @@ export default function GameView({ view, setView, onReady }) {
                   </label>
                   <HeroPicker value={h.hero?.next || h.hero?.id || hero} onChange={pickHero} compact />
                 </div>
+                {inMatch && (
+                  <div className="field">
+                    <label>
+                      Loadout <span className="muted small">{h.loadout?.next ? '· from your next spawn' : ''}</span>
+                    </label>
+                    <LoadoutPicker value={loadout} onChange={pickLoadout} />
+                  </div>
+                )}
                 <div className="row">
                   <button onClick={() => setSettingsOpen(true)}>Settings</button>
                   <button onClick={() => setView('plan')}>{h.mapId === 'city' ? 'Map' : 'Floor plan'}</button>
@@ -725,6 +779,10 @@ export default function GameView({ view, setView, onReady }) {
                   <label>Character</label>
                   <HeroPicker value={hero} onChange={pickHero} />
                   <HeroDetail id={hero} />
+                </div>
+                <div className="field">
+                  <label>Loadout</label>
+                  <LoadoutPicker value={loadout} onChange={pickLoadout} />
                 </div>
                 <div className="field">
                   <label>Bots</label>
@@ -798,6 +856,10 @@ export default function GameView({ view, setView, onReady }) {
                   <HeroPicker value={hero} onChange={pickHero} compact />
                 </div>
                 <div className="field">
+                  <label>Loadout</label>
+                  <LoadoutPicker value={loadout} onChange={pickLoadout} />
+                </div>
+                <div className="field">
                   <label>Bots in a new room</label>
                   <div className="seg">
                     {[0, 2, 4].map((n) => (
@@ -854,15 +916,21 @@ export default function GameView({ view, setView, onReady }) {
                 </ul>
                 <div className="mini-head mono">WEAPONS</div>
                 <ul className="power-list">
-                  {LOADOUT.map((id) => (
+                  {[...PRIMARIES, 'pistol'].map((id) => (
                     <li key={id}>
-                      <kbd>{WEAPONS[id].key}</kbd> <b>{WEAPONS[id].name}</b>{' '}
+                      <b>{WEAPONS[id].name}</b>{' '}
                       <span className="muted">
                         — {WEAPONS[id].mag}/{WEAPONS[id].reserve} rounds, {WEAPONS[id].auto ? 'automatic' : 'one shot per click'}
                       </span>
                     </li>
                   ))}
+                  {Object.entries(GRENADES).map(([id, g]) => (
+                    <li key={id}>
+                      <kbd>G</kbd> <b>{g.name} grenade</b> <span className="muted">— {g.desc}</span>
+                    </li>
+                  ))}
                 </ul>
+                <div className="muted small">You carry one main gun (5), the pistol (6) and two grenades of one kind (G). Automatic guns climb and drift in a fixed pattern you can learn to pull against.</div>
                 <div className="muted small">White boxes in corridors are ammo crates.</div>
               </>
             )}

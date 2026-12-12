@@ -12,7 +12,7 @@ import { createViewmodel } from './render/viewmodel.js';
 import { createEffects } from './render/effects.js';
 import { drawPlan, drawMarker } from './render/plan2d.js';
 import { GameSim, norm, CROUCH_DROP } from './sim.js';
-import { WEAPONS, Arsenal, DRAW_TIME } from './actors/weapons.js';
+import { WEAPONS, Arsenal, DRAW_TIME, GRENADES, loadoutIds, recoilKick, bloom } from './actors/weapons.js';
 import * as audio from './audio.js';
 import { stepBody, jump } from './actors/body.js';
 import { forward, yawTo } from './actors/actor.js';
@@ -82,7 +82,21 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   controls.enabled = false;
 
 
-  const arms = new Arsenal();
+  const arms = new Arsenal(loadoutIds('rifle'), 'frag');
+  // what you carry next: { primary, grenade } (applied when you spawn)
+  let nextLoadout = null;
+  function armUp() {
+    if (nextLoadout) {
+      arms.setLoadout(loadoutIds(nextLoadout.primary), nextLoadout.grenade);
+      nextLoadout = null;
+    } else arms.refill();
+  }
+  function setLoadout(primary, grenade) {
+    nextLoadout = { primary, grenade: GRENADES[grenade] ? grenade : 'frag' };
+    // right away outside a fight, or while you wait to respawn
+    if (S.mode === 'explore' || (!sim.battle && !net) || !player.alive) armUp();
+    emitHud();
+  }
 
   // ammo crates in corridors, halls, streets and on roofs; refill every reserve, 25 s cooldown
   const crates = [];
@@ -204,7 +218,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       applySettings({ stats: !settings.stats });
     }
     if (e.code === 'KeyR') reload();
-    for (const [id, w] of Object.entries(WEAPONS)) if (e.code === `Digit${w.key}`) selectWeapon(id);
+    if (e.code === 'Digit5') selectWeapon(arms.ids[0]);
+    if (e.code === 'Digit6') selectWeapon(arms.ids[1]);
+    if (e.code === 'KeyG') throwGrenade();
     if (e.code === 'KeyV' && S.mode === 'explore') S.xrayLook = !S.xrayLook;
     const slots = Object.keys(player.powers); // [ability 1, ability 2, ultimate]
     if (e.code === 'Digit1') usePower(slots[0]);
@@ -307,6 +323,20 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     emitHud();
   }
 
+  function throwGrenade() {
+    const now = sim.now;
+    if (!player.alive || player.riding || S.mode === 'explore' || arms.grenades <= 0 || now < (S.nadeAt || 0)) return;
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    const at = { x: camera.position.x + dir.x * 0.4, y: camera.position.y - 0.1 + dir.y * 0.4, z: camera.position.z + dir.z * 0.4 };
+    const speed = 15;
+    sim.throwGrenade(player, arms.grenade, at, { x: dir.x * speed, y: dir.y * speed + 3.2, z: dir.z * speed });
+    arms.grenades--;
+    S.nadeAt = now + 0.8;
+    vm.fire(0.04);
+    audio.sfx('switch');
+  }
+
   function reload() {
     if (player.alive && arms.startReload(sim.now)) audio.sfx('reload');
   }
@@ -369,7 +399,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     }
     const dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
-    const spread = (S.aiming ? w.aimSpread : player.moving > 0.5 ? w.moveSpread : w.spread) * (player.crouch ? 0.65 : 1);
+    // shots in quick succession make a burst: it follows the gun's recoil pattern and opens up a little
+    S.burst = now - (S.lastShotAt ?? -9) < w.interval * 1.9 ? (S.burst || 0) + 1 : 0;
+    S.lastShotAt = now;
+    const spread = (S.aiming ? w.aimSpread : player.moving > 0.5 ? w.moveSpread : w.spread) * (player.crouch ? 0.65 : 1) * bloom(arms.cur, S.burst);
     const o = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
     if (net) S.pending = new Map();
     const ends = [];
@@ -396,7 +429,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     }
     audio.shot(arms.cur);
     S.recoil = Math.min(S.recoil + w.recoil, 0.14);
-    player.pitch = Math.min(1.45, player.pitch + w.recoil * 0.12); // most kick recovers by itself
+    const kick = recoilKick(arms.cur, S.burst);
+    const steady = (S.aiming ? 0.8 : 1) * (player.crouch ? 0.75 : 1);
+    player.pitch = Math.min(1.45, player.pitch + kick.pitch * steady);
+    player.yaw -= kick.yaw * steady;
     vm.fire(w.recoil * 0.9);
     fx.flash(vm.muzzleWorld(camera));
   }
@@ -434,7 +470,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     if (!player.alive) {
       if (!net && now >= player.respawnAt) {
         sim.spawn(player);
-        arms.refill();
+        armUp();
         S.camY = player.body.y + EYE;
         S.killer = null;
       }
@@ -485,7 +521,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     S.wasCrouch = player.crouch;
     const bobAmt = player.moving > 0 && player.body.grounded ? Math.min(1, player.moving / WALK) : 0;
     const bob = Math.sin(S.bob) * 0.04 * bobAmt;
-    camera.position.set(player.x, S.camY + bob, player.z);
+    // explosions nearby shake the view
+    const sk = Math.max(0, 1 - (performance.now() - (S.shakeAt ?? -9e9)) / 450) * (S.shakeAmp || 0);
+    camera.position.set(player.x + (Math.random() - 0.5) * sk, S.camY + bob + (Math.random() - 0.5) * sk, player.z + (Math.random() - 0.5) * sk);
     S.recoil *= Math.exp(-dt * 14);
     camera.rotation.set(player.pitch + S.recoil, player.yaw, 0);
     const blinkK = Math.max(0, 1 - (performance.now() - S.blinkAt) / 300);
@@ -721,6 +759,19 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         afx.ring(e.kind, e.at, 1.5, 0.4);
         continue;
       }
+      if (e.type === 'grenade') {
+        if (net && e.actor === player && !e.replica) net.send({ t: 'gren', kind: e.kind, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), vx: r2(e.vel.x), vy: r2(e.vel.y), vz: r2(e.vel.z) });
+        continue;
+      }
+      if (e.type === 'bounce') {
+        const d = Math.hypot(e.at.x - player.x, e.at.z - player.z);
+        if (d < 25) audio.step(d * 0.5, false, e.at);
+        continue;
+      }
+      if (e.type === 'boom') {
+        boomFx(e);
+        continue;
+      }
       if (e.type === 'point') {
         pointNews(e.point.id, e.team, e.from);
         continue;
@@ -851,6 +902,51 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     if (e.id === 'slam' && near) audio.shot('sniper', d, 0, at);
   }
 
+  // grenades in flight (small meshes that follow the sim) and their explosions
+  const nadeGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.13, 10);
+  const nadeMats = { frag: new THREE.MeshStandardMaterial({ color: '#3f4a2c', roughness: 0.6, metalness: 0.3 }), flash: new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.4, metalness: 0.6 }) };
+  const nadeMeshes = new Map();
+  function updateGrenades() {
+    const live = new Set();
+    for (const g of sim.grenades) {
+      live.add(g.id);
+      let m = nadeMeshes.get(g.id);
+      if (!m) {
+        m = new THREE.Mesh(nadeGeo, nadeMats[g.kind] || nadeMats.frag);
+        m.castShadow = true;
+        scene.add(m);
+        nadeMeshes.set(g.id, m);
+      }
+      m.position.set(g.x, g.y, g.z);
+      m.rotation.set(g.t * 9, g.t * 5, 0);
+    }
+    for (const [id, m] of nadeMeshes) {
+      if (live.has(id)) continue;
+      scene.remove(m);
+      nadeMeshes.delete(id);
+    }
+  }
+  function boomFx(e) {
+    const at = e.at;
+    const d = Math.hypot(at.x - player.x, at.y - player.body.y - 1, at.z - player.z);
+    const floors = Math.abs(world.floorOf(at.y) - levelOf(player));
+    if (e.kind === 'frag') {
+      for (let k = 0; k < 4; k++) fx.burst(at, { x: Math.random() - 0.5, y: 1, z: Math.random() - 0.5 });
+      fx.flash(at);
+      afx.ring('slam', at, 6.5, 0.55);
+      audio.shot('shotgun', d * 0.6, floors, at);
+      audio.shot('sniper', d * 0.6, floors, at);
+      if (d < 18 && floors === 0) {
+        S.shakeAt = performance.now();
+        S.shakeAmp = 0.22 * (1 - d / 18);
+      }
+    } else {
+      fx.flash(at);
+      afx.ring('pulse', at, 3, 0.3);
+      audio.shot('pistol', d * 0.4, floors, at);
+    }
+  }
+
   function gunMuzzle() {
     const v = vm.muzzleWorld(camera);
     return { x: v.x, y: v.y, z: v.z };
@@ -901,7 +997,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         reloadP: arms.reloadProgress(now),
         auto: arms.w.auto,
       },
-      weapons: arms.ids.map((id) => ({ id, name: WEAPONS[id].name, key: WEAPONS[id].key, mag: arms.mag[id], res: arms.res[id], cur: id === arms.cur })),
+      weapons: arms.ids.map((id, i) => ({ id, name: WEAPONS[id].name, key: String(5 + i), mag: arms.mag[id], res: arms.res[id], cur: id === arms.cur })),
       scoped: !!S.scoped,
       ads: (S.ads ?? 0) > 0.7 && !S.scoped,
       dry: tnow - (S.dryAt || -9e9) < 1500 || arms.mag[arms.cur] + arms.res[arms.cur] === 0,
@@ -931,6 +1027,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         };
       }),
       points: sim.mode === 'dom' ? sim.points.map((p) => ({ id: p.id, owner: p.owner, prog: p.prog, contested: !!(p.contested ?? (p.n && p.n[0] && p.n[1])), here: player.alive && Math.hypot(player.x - p.x, player.z - p.z) < p.r && Math.abs(player.body.y - p.y) < 2 })) : null,
+      grenade: { name: GRENADES[arms.grenade].name, kind: arms.grenade, count: arms.grenades },
+      loadout: { primary: arms.ids[0], grenade: arms.grenade, next: nextLoadout },
+      blind: Math.min(1, Math.max(0, ((player.fx?.blind ?? 0) - now) / 1.2)),
       haste: active(player, 'haste', now),
       fortify: active(player, 'fortify', now),
       feed: S.feed.filter((f) => tnow - f.t < 7000),
@@ -1063,7 +1162,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     player.riding = null;
     player.health = 100;
     player.spawnedAt = sim.now;
-    arms.refill();
+    armUp();
     for (const id of Object.keys(player.powers)) player.powers[id].until = 0;
     S.camY = player.body.y + EYE;
     S.killer = null;
@@ -1170,6 +1269,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         // someone else's ability: replay its effect here (walls, decoys, fields, team buffs)
         const who = proxies.get(e.by);
         if (who) sim.useAbility(who, e.id, { replica: true, at: { x: e.x, y: e.y, z: e.z, yaw: e.yaw } });
+      } else if (e.k === 'gren' && e.by !== myId) {
+        const who = proxies.get(e.by);
+        if (who) sim.throwGrenade(who, e.kind, { x: e.x, y: e.y, z: e.z }, { x: e.vx, y: e.vy, z: e.vz }, { replica: true });
       } else if (e.k === 'pt') {
         pointNews(e.id, e.team, e.from);
       } else if (e.k === 'kb' && e.to === myId && player.alive) {
@@ -1348,6 +1450,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     fx.update(dt);
     afx.sync(sim.walls, sim.fields);
     afx.update(dt);
+    updateGrenades();
     updatePoints();
     S.hudT -= dt;
     if (S.hudT <= 0) {
@@ -1432,7 +1535,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       scene.remove(pf.root);
       figures.delete(player);
     }
-    arms.refill();
+    armUp();
     S.feed = [];
     S.killer = null;
     if (m === 'battle') sim.spawn(player);
@@ -1452,6 +1555,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     changeFloor,
     usePower,
     setHero,
+    setLoadout,
     getHero: () => player.nextHero || player.char.heroId,
     toggleLook: () => (S.xrayLook = !S.xrayLook),
     goOnline,

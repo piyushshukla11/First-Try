@@ -6,7 +6,7 @@ import { BotBrain } from './actors/bot.js';
 import { botCharacter, characterFor, DEFAULT_HERO, powersOf, heroById } from './actors/characters.js';
 import { POWERS, active, trigger, cancel, grant, newPowerState, ULT_MAX, ULT_GAIN } from './actors/powers.js';
 import { makeBody, stepBody } from './actors/body.js';
-import { WEAPONS } from './actors/weapons.js';
+import { WEAPONS, GRENADES } from './actors/weapons.js';
 
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
 export const SPAWN_PROTECTION = 1.5; // seconds of immunity after (re)spawning
@@ -20,6 +20,7 @@ export class GameSim {
     this.walls = this.world.dynamic; // Barrier / Bunker walls: { x0..z1, y0, y1, until, owner }
     this.decoys = []; // Decoy copies
     this.fields = []; // healing fields
+    this.grenades = []; // grenades in flight
     this.nav = nav;
     this.now = 0;
     this.player = localPlayer ? new Actor(characterFor(DEFAULT_HERO, 'You'), true) : null;
@@ -118,6 +119,8 @@ export class GameSim {
     a.crouch = false;
     a.revealUntil = 0;
     a.fx = {};
+    a.nades = 2;
+    a.nadesThrown = 0;
     a.spotted = null;
     a.slam = null;
     Object.assign(a.body, { lvx: 0, lvz: 0 });
@@ -477,6 +480,95 @@ export class GameSim {
     }
   }
 
+  // ------------------------------------------------------------ grenades
+  // Throw from `at` with velocity `vel`. opts.replica: someone else's grenade replayed from the
+  // network (it bounces and goes off here too, but only the server's copy does damage).
+  throwGrenade(a, kind, at, vel, opts = {}) {
+    if (!GRENADES[kind]) return null;
+    const g = { id: (this.nadeId = (this.nadeId || 0) + 1), owner: a, kind, x: at.x, y: at.y, z: at.z, vx: vel.x, vy: vel.y, vz: vel.z, t: 0, replica: !!opts.replica };
+    this.grenades.push(g);
+    this.events.push({ type: 'grenade', actor: a, kind, at: { x: at.x, y: at.y, z: at.z }, vel: { ...vel }, replica: g.replica });
+    return g;
+  }
+
+  #updateGrenades(dt) {
+    const steps = 3;
+    const h = dt / steps;
+    for (const g of this.grenades) {
+      for (let k = 0; k < steps && !g.done; k++) {
+        g.vy -= 18 * h;
+        const sp = Math.hypot(g.vx, g.vy, g.vz);
+        if (sp > 1e-3) {
+          const dx = g.vx / sp;
+          const dy = g.vy / sp;
+          const dz = g.vz / sp;
+          const step = sp * h;
+          const hit = this.world.raycastHit(g.x, g.y, g.z, dx, dy, dz, step + 0.06);
+          if (hit.t < step + 0.06) {
+            // bounce off the surface, losing most of the speed
+            const t = Math.max(0, hit.t - 0.06);
+            g.x += dx * t;
+            g.y += dy * t;
+            g.z += dz * t;
+            const vn = g.vx * hit.nx + g.vy * hit.ny + g.vz * hit.nz;
+            g.vx = (g.vx - 2 * vn * hit.nx) * 0.42;
+            g.vy = (g.vy - 2 * vn * hit.ny) * 0.38;
+            g.vz = (g.vz - 2 * vn * hit.nz) * 0.42;
+            if (hit.ny > 0.7 && Math.abs(g.vy) < 1.2) g.vy = 0;
+            if (!g.bounced || Math.abs(vn) > 2) this.events.push({ type: 'bounce', at: { x: g.x, y: g.y, z: g.z } });
+            g.bounced = true;
+          } else {
+            g.x += g.vx * h;
+            g.y += g.vy * h;
+            g.z += g.vz * h;
+          }
+        }
+        g.t += h;
+        if (g.t >= GRENADES[g.kind].fuse) this.#explode(g);
+      }
+    }
+    this.grenades = this.grenades.filter((g) => !g.done);
+  }
+
+  #explode(g) {
+    g.done = true;
+    const def = GRENADES[g.kind];
+    const at = { x: g.x, y: g.y + 0.25, z: g.z };
+    this.events.push({ type: 'boom', kind: g.kind, at, owner: g.owner });
+    const sees = (t, ty) => {
+      const dx = t.x - at.x;
+      const dy = ty - at.y;
+      const dz = t.z - at.z;
+      const d = Math.hypot(dx, dy, dz) || 0.01;
+      return this.world.raycast(at.x, at.y, at.z, dx / d, dy / d, dz / d, d) >= d - 0.1;
+    };
+    for (const t of this.actors) {
+      if (!t.alive) continue;
+      const self = t === g.owner;
+      if (!self && !this.hostile(g.owner, t)) continue; // no friendly fire
+      const d = Math.hypot(t.x - at.x, t.body.y + 1 - at.y, t.z - at.z);
+      if (d > def.radius) continue;
+      if (g.kind === 'frag') {
+        if (g.replica || !this.authority || !sees(t, t.body.y + 1)) continue;
+        const dmg = Math.max(12, def.damage * (1 - d / def.radius)) * (self ? 0.5 : 1);
+        this.damage(t, g.owner, dmg, false, 'frag');
+        if (!t.remote && !t.proxy && t.alive) this.knock(t, ((t.x - at.x) / (d || 1)) * 5, ((t.z - at.z) / (d || 1)) * 5, 3);
+      } else if (g.kind === 'flash') {
+        // only blinds people looking toward it (the view is local: the client handles its own player)
+        if (t.proxy || t.remote) continue;
+        const e = this.eye(t);
+        if (!sees(t, e.y)) continue;
+        const f = forward(t.yaw);
+        const ex = at.x - e.x;
+        const ez = at.z - e.z;
+        const el = Math.hypot(ex, ez) || 1;
+        const dot = (f.x * ex + f.z * ez) / el;
+        const k = (dot > 0.35 ? 1 : dot > -0.2 ? 0.45 : 0.12) * (1 - (d / def.radius) * 0.5);
+        if (k > 0.05) grant(t, 'blind', this.now + def.blind * k);
+      }
+    }
+  }
+
   #wall(owner, cx, cz, alongX, len, y, until) {
     const h = len / 2;
     const t = 0.15;
@@ -493,6 +585,7 @@ export class GameSim {
     this.now += dt;
     const now = this.now;
     this.#updateAbilities(dt, now);
+    this.#updateGrenades(dt);
     if (this.mode === 'dom' && this.authority && (this.battle || this.remotes.length)) this.#updatePoints(dt);
     for (const a of this.actors) {
       if (a.proxy) continue; // drawn from network snapshots

@@ -158,5 +158,33 @@ ok(HEROES.length === 6 && HEROES.every((h) => h.abilities.length === 2 && POWERS
   ok(sim.walls.length === 1, 'a replayed Barrier raises the same wall');
 }
 
+// grenades and loadouts
+{
+  const { sim, you, mate, e1, put, run } = scene();
+  put(you, 0, -26, 0);
+  put(mate, -2, -12, 0);
+  put(e1, 2, -12, 0);
+  sim.throwGrenade(you, 'frag', { x: 1, y: 1.5, z: -16 }, { x: 0.3, y: 2, z: 2.5 });
+  run(3);
+  ok(e1.health < 60 && mate.health === 100, `a frag hurts enemies near it but not teammates (enemy at ${e1.health.toFixed(0)} HP)`);
+  put(e1, 6, -12, Math.PI); // facing +z (toward the flash)
+  const e2 = sim.actors.find((a) => a !== e1 && a.team === e1.team);
+  put(e2, -6, -12, 0); // facing -z (away)
+  sim.throwGrenade(you, 'flash', { x: 0, y: 1.2, z: -5 }, { x: 0, y: 0, z: 0.5 });
+  run(1.6);
+  const left = (a) => (a.fx?.blind ?? 0) - sim.now;
+  ok(left(e1) > 1 && left(e1) > left(e2) * 2, `a flash blinds whoever looks at it much longer (${left(e1).toFixed(1)} s vs ${Math.max(0, left(e2)).toFixed(1)} s)`);
+}
+{
+  const { Arsenal, loadoutIds, recoilKick } = await import('../src/game/actors/weapons.js');
+  const arms = new Arsenal(loadoutIds('shotgun'), 'flash');
+  ok(arms.ids.join() === 'shotgun,pistol' && arms.grenades === 2, 'a loadout is one main gun, the pistol and two grenades');
+  arms.grenades = 0;
+  ok(arms.topUp() && arms.grenades === 2, 'an ammo crate gives the grenades back');
+  const a = [0, 1, 2, 3, 8].map((n) => recoilKick('rifle', n));
+  const b = [0, 1, 2, 3, 8].map((n) => recoilKick('rifle', n));
+  ok(JSON.stringify(a) === JSON.stringify(b) && a[0].pitch > a[4].pitch, 'recoil follows the same pattern every burst and settles after the first shots');
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nabilities: all checks passed');
 process.exit(failures ? 1 : 0);

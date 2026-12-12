@@ -31,6 +31,27 @@ export const WEAPONS = {
 };
 
 export const LOADOUT = ['rifle', 'smg', 'shotgun', 'sniper', 'pistol'];
+// What a player carries: one main gun, the pistol, and one kind of grenade.
+export const PRIMARIES = ['rifle', 'smg', 'shotgun', 'sniper'];
+export const SLOT_KEYS = ['5', '6']; // main gun, pistol
+export const GRENADES = {
+  frag: { name: 'Frag', fuse: 2.2, radius: 6.5, damage: 110, desc: 'Bounces, then explodes: up to 110 damage within 6.5 m.' },
+  flash: { name: 'Flash', fuse: 1.4, radius: 16, blind: 2.6, desc: 'Blinds everyone who is looking at it (up to 2.6 s).' },
+};
+export const GRENADE_COUNT = 2;
+export const loadoutIds = (primary) => [PRIMARIES.includes(primary) ? primary : 'rifle', 'pistol'];
+
+// Recoil pattern: where the n-th shot of a burst kicks the view (pitch up, yaw sideways), in radians.
+// The same every time, so it can be learned: climb first, then a drift that swings side to side.
+export function recoilKick(id, n) {
+  const w = WEAPONS[id];
+  if (!w.auto) return { pitch: w.recoil * 0.12, yaw: 0 };
+  const climb = n < 7 ? 1 : 0.45;
+  const swing = n < 4 ? 0.15 : Math.sin(n * 0.55) * (id === 'smg' ? 0.9 : 0.6);
+  return { pitch: w.recoil * 0.16 * climb, yaw: w.recoil * 0.11 * swing };
+}
+// shots in a burst open up the spread a little
+export const bloom = (id, n) => (WEAPONS[id].auto ? 1 + Math.min(n, 10) * 0.07 : 1);
 export const DRAW_TIME = 0.35;
 
 // Largest damage one shot of a weapon can do to one target (server-side sanity cap).
@@ -40,8 +61,10 @@ export const maxShotDamage = (id) => {
 };
 
 export class Arsenal {
-  constructor(ids = LOADOUT) {
+  constructor(ids = LOADOUT, grenade = 'frag') {
     this.ids = ids;
+    this.grenade = grenade;
+    this.grenades = GRENADE_COUNT;
     this.cur = ids[0];
     this.mag = {};
     this.res = {};
@@ -56,7 +79,16 @@ export class Arsenal {
     return WEAPONS[this.cur];
   }
 
+  // change what you carry (takes effect now; the engine calls this on spawn)
+  setLoadout(ids, grenade) {
+    this.ids = ids;
+    this.grenade = grenade;
+    if (!ids.includes(this.cur)) this.cur = ids[0];
+    this.refill();
+  }
+
   refill() {
+    this.grenades = GRENADE_COUNT;
     for (const id of this.ids) {
       this.mag[id] = WEAPONS[id].mag;
       this.res[id] = WEAPONS[id].reserve;
@@ -67,6 +99,10 @@ export class Arsenal {
   // Ammo crate: top every reserve back up. Returns true if anything was added.
   topUp() {
     let added = false;
+    if (this.grenades < GRENADE_COUNT) {
+      this.grenades = GRENADE_COUNT;
+      added = true;
+    }
     for (const id of this.ids) {
       if (this.res[id] < WEAPONS[id].reserve) {
         this.res[id] = WEAPONS[id].reserve;

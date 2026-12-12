@@ -88,6 +88,9 @@ try {
   await sleep(300);
   ok(!B.events.some((e) => e.k === 'ab' && e.id === 'bunker'), 'an uncharged ultimate is refused');
   B.send({ t: 'hero', id: 'kestrel' });
+  A.send({ t: 'gren', kind: 'frag', x: A.welcome.spawn.x, y: A.welcome.spawn.y + 1.5, z: A.welcome.spawn.z, vx: 0, vy: 3, vz: 8 });
+  await B.until(() => B.events.some((e) => e.k === 'gren' && e.by === A.welcome.id));
+  ok(B.events.some((e) => e.k === 'gren' && e.by === A.welcome.id && e.kind === 'frag'), 'a thrown grenade is relayed to everyone');
 
   // a 100 m jump is ignored
   await sleep(300);

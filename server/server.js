@@ -178,6 +178,14 @@ class Room {
       if (a.fx) a.fx.cloak = 0;
       const L = this.world.floorOf(a.body.y);
       for (const b of sim.bots) if (b.alive && Math.hypot(b.x - a.x, b.z - a.z) < 24) b.brain.hear(a.x, a.z, L, sim.now);
+    } else if (m.t === 'gren') {
+      // a thrown grenade: the server's copy is the one that does damage
+      if (!a.alive || this.match.over || ![m.x, m.y, m.z, m.vx, m.vy, m.vz].every(Number.isFinite)) return;
+      if (Math.hypot(m.x - a.x, m.z - a.z) > 4 || Math.hypot(m.vx, m.vy, m.vz) > 25) return;
+      if (sim.now - (a.nadeAt ?? -99) < 0.6 || (a.nadesThrown ?? 0) >= 6) return;
+      a.nadeAt = sim.now;
+      a.nadesThrown = (a.nadesThrown ?? 0) + 1;
+      sim.throwGrenade(a, m.kind === 'flash' ? 'flash' : 'frag', { x: m.x, y: m.y, z: m.z }, { x: m.vx, y: m.vy, z: m.vz });
     } else if (m.t === 'hero') {
       a.nextHero = heroById(m.id).id; // from the next spawn
     } else if (m.t === 'ab') {
@@ -248,6 +256,7 @@ class Room {
       else if (e.type === 'kill') this.events.push({ k: 'kill', victim: e.target.name, vid: e.target.id, killer: e.attacker?.name || null, kid: e.attacker?.id ?? null, head: !!e.head, w: e.weapon || null });
       else if (e.type === 'respawn') this.events.push({ k: 'respawn', id: e.actor.id, ...this.spawnMsg(e.actor) });
       else if (e.type === 'ability' && !e.replica) this.events.push({ k: 'ab', by: e.actor.id, id: e.id, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), yaw: r2(e.at.yaw ?? 0) });
+      else if (e.type === 'grenade' && !e.replica) this.events.push({ k: 'gren', by: e.actor.id, kind: e.kind, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), vx: r2(e.vel.x), vy: r2(e.vel.y), vz: r2(e.vel.z) });
       else if (e.type === 'point') this.events.push({ k: 'pt', id: e.point.id, team: e.team ?? null, from: e.from ?? null });
       else if (e.type === 'knock') this.events.push({ k: 'kb', to: e.target.id, vx: r2(e.vx), vz: r2(e.vz), vy: r2(e.vy) });
     }

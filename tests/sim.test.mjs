@@ -82,7 +82,7 @@ for (let k = 0; k < SECONDS / dt; k++) {
       const fighting = b.brain.targetVisible;
       if (moved < 0.5 && !fighting && !b.riding) {
         stuckEvents++;
-        console.log(`  stall: ${b.name} at (${b.x.toFixed(1)}, ${b.body.y.toFixed(1)}, ${b.z.toFixed(1)}) step=${b.brain.step?.kind}`);
+        console.log(`  stall: ${b.name} at (${b.x.toFixed(1)}, ${b.body.y.toFixed(1)}, ${b.z.toFixed(1)}) step=${b.brain.step?.kind} riding=${!!b.riding} vy=${b.body.vy.toFixed(2)} grounded=${b.body.grounded} target=${b.brain.target?.name} tv=${b.brain.targetVisible} slam=${b.slam} lv=${b.body.lvx?.toFixed(1)}`);
       }
       worstStall = Math.max(worstStall, moved < 0.5 ? 8 : 0);
       Object.assign(tr, { x: b.x, z: b.z, y: b.body.y, t: sim.now });

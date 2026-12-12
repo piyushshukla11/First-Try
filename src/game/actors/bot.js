@@ -178,6 +178,7 @@ export class BotBrain {
   }
 
   move(vx, vz, dt) {
+    this.moved = true;
     stepBody(this.g.world, this.a.body, vx, vz, dt);
     this.a.moving = Math.hypot(vx, vz);
   }
@@ -191,6 +192,11 @@ export class BotBrain {
   // ------------------------------------------------------------ senses
   perceive(now) {
     const { a, g } = this;
+    if (active(a, 'blind', now)) {
+      // flashed: can't see anything
+      this.targetVisible = false;
+      return;
+    }
     const xr = active(a, 'xray', now);
     let best = null;
     let bd = Infinity;
@@ -255,7 +261,15 @@ export class BotBrain {
   }
 
   // ------------------------------------------------------------ update
+  // think and move; bots that didn't walk this frame still fall (after a leap, a knock-back)
   update(dt, now) {
+    this.moved = false;
+    this.decide(dt, now);
+    const a = this.a;
+    if (!this.moved && a.alive && !a.riding && (!a.body.grounded || a.body.lvx || a.body.lvz)) stepBody(this.g.world, a.body, 0, 0, dt);
+  }
+
+  decide(dt, now) {
     const { a, g } = this;
     if (!a.alive || a.riding) return;
     this.think -= dt;
@@ -272,6 +286,10 @@ export class BotBrain {
     }
     a.crouch = false;
     if (!this.step && !this.route.length && this.onStairs()) this.route = this.stairEscape();
+    if (this.lastSeen && now - this.lastSeenAt < 3 && now - this.lastSeenAt > 0.8 && Math.random() < dt * 0.6) {
+      const ls = this.lastSeen;
+      if (ls.level === this.level) this.throwAt('frag', ls.x, ls.level * STOREY, ls.z, now);
+    }
     if (!this.step && !this.route.length) {
       if (this.lastSeen && now - this.lastSeenAt < 7) {
         this.planRoute(this.lastSeen.level, this.lastSeen.x, this.lastSeen.z);
@@ -286,6 +304,25 @@ export class BotBrain {
     if (Math.random() < dt * 0.15) this.tryAny(['haste', 'blink'], now); // moving on: hurry
     this.followStep(dt, RUN * (active(a, 'haste', now) ? 1.45 : 1));
     this.checkStuck(dt, false);
+  }
+
+  // ------------------------------------------------------------ grenades
+  // lob a grenade so it lands at (tx, ty, tz)
+  throwAt(kind, tx, ty, tz, now) {
+    const { a, g } = this;
+    if (!(a.nades > 0) || now < (this.nadeAt || 0)) return false;
+    const e = g.eye(a);
+    const dx = tx - e.x;
+    const dz = tz - e.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 6 || d > 26) return false;
+    const hs = Math.min(16, Math.max(7, d * 0.85));
+    const T = d / hs;
+    const vy = (ty + 0.3 - e.y + 0.5 * 18 * T * T) / T;
+    g.throwGrenade(a, kind, { x: e.x, y: e.y - 0.2, z: e.z }, { x: (dx / d) * hs, y: vy, z: (dz / d) * hs });
+    a.nades--;
+    this.nadeAt = now + 6 + Math.random() * 6;
+    return true;
   }
 
   // ------------------------------------------------------------ abilities
@@ -309,6 +346,9 @@ export class BotBrain {
     if (d < 6.5 && this.tryAny(['shockwave'], now)) return;
     if (d > 12 && w.pellets > 1 && this.tryAny(['leap', 'blink'], now)) return; // shotguns close in
     if (Math.random() < 0.25) this.tryAny(['decoy', 'haste', 'fortify', 'pulse'], now);
+    // sometimes a grenade at someone in the open at mid range
+    const t = this.target;
+    if (t && d > 8 && Math.random() < 0.12) this.throwAt(Math.random() < 0.25 ? 'flash' : 'frag', t.x, t.body.y, t.z, now);
   }
 
   // a fight interrupted a stair walk: finish it (down lane A, or up lane B / from the half-landing)
@@ -392,6 +432,7 @@ export class BotBrain {
     const vx = (fx * along * RUN * 0.8 + -fz * this.strafeDir * STRAFE) * mv * fast;
     const vz = (fz * along * RUN * 0.8 + fx * this.strafeDir * STRAFE) * mv * fast;
     this.fightAbilities(now, d, w);
+    if (active(a, 'blind', now)) return; // flashed: no shooting
     const bx = a.x;
     const bz = a.z;
     this.move(vx, vz, dt);
