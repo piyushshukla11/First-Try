@@ -159,7 +159,7 @@ ok(HEROES.length === 6 && HEROES.every((h) => h.abilities.length === 2 && POWERS
 }
 
 {
-  // invisibility beats X-Ray (a bot with X-Ray can't pick out a cloaked enemy), but not a Pulse
+  // invisibility beats X-Ray and Pulse: only getting very close gives you away
   const { sim, you, e1, as, put } = scene();
   as(you, 'magpie');
   as(e1, 'lumen');
@@ -173,7 +173,10 @@ ok(HEROES.length === 6 && HEROES.every((h) => h.abilities.length === 2 && POWERS
   ok(e1.brain.target !== you, 'X-Ray does not show an invisible enemy');
   you.spotted = { until: sim.now + 3, by: sim.sideOf(e1) };
   e1.brain.perceive(sim.now);
-  ok(e1.brain.target === you, 'a Pulse still does');
+  ok(e1.brain.target !== you && !sim.spottedFor(e1, you), 'nor does a Pulse');
+  put(e1, 0, -14, Math.PI);
+  e1.brain.perceive(sim.now);
+  ok(e1.brain.target === you, 'but a bot 2 m away notices you');
 }
 
 // grenades and loadouts

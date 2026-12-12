@@ -186,6 +186,7 @@ export class GameSim {
   // a revealed enemy: Pulse marks them for the user's team (or just the user, free-for-all)
   spottedFor(viewer, target, now = this.now) {
     if (this.mode === 'hunt' && target === this.hunter && viewer !== target) return true; // everyone knows where the Hunter is
+    if (this.isCloaked(target, now)) return false; // invisible: a Pulse (or the Hunter's senses) can't mark you
     const s = target.spotted;
     return !!s && s.until > now && s.by === this.sideOf(viewer);
   }

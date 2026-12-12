@@ -139,7 +139,7 @@ Keys: **1** and **2** abilities, **3** or **X** ultimate. Ultimates charge from 
 
 | Character | Ability 1 | Ability 2 | Ultimate |
 |---|---|---|---|
-| Lumen (recon) | X-Ray | Pulse: reveals enemies within 30 m to your team | Overwatch: team-wide X-Ray |
+| Lumen (recon) | X-Ray | Pulse: reveals enemies within 30 m to your team (not invisible ones) | Overwatch: team-wide X-Ray |
 | Shade (infiltrator) | Phase | Blink | Veilwalk: Phase and Cloak together |
 | Magpie (trickster) | Cloak | Decoy: a running copy that draws fire | Vanish: firing doesn't break it |
 | Bulwark (defender) | Barrier: a 3 m wall | Fortify: 40% less damage | Bunker: walls on four sides |
