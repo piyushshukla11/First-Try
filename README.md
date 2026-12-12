@@ -3,7 +3,7 @@
 A first-person arena shooter with powers (React + Three.js). Two maps: **Halden Tower**, a fully
 walkable nine-level glass tower, and **Kessler District**, a city block with streets, shops you can
 walk into and rooftops. Six characters, each with two abilities and an ultimate: see through walls,
-phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all or team deathmatch, against bots or online with up to 6 friends.
+phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all, team deathmatch or domination, against bots or online with up to 6 friends.
 
 ```bash
 npm install
@@ -77,6 +77,16 @@ visit after that takes about a minute to wake up.
   can tour every roof, and team spawns are on the right side.
 - Bots plan across separate rooftops: a breadth-first search over (storey, area) nodes picks which
   stairs to take (down one building, across the street, up another).
+
+## Domination
+
+- Red vs Blue over three capture points (A, B, C). Stand in a circle to capture it: about 7 s alone,
+  faster with teammates, frozen while an enemy is in it too. Each point you hold scores 1 every 2 s;
+  first to 100/200/300 (online: 200) wins.
+- City: the west end of the avenue, the fountain in the market square, the east end. Tower: west wing
+  on floor 2, the core hall on floor 5, the east wing on floor 8.
+- Points show as coloured rings with a light beam and a floating letter, on the minimap, and as
+  A/B/C badges at the top that fill as they are captured. Bots go for points your team doesn't hold.
 
 ## Team deathmatch
 

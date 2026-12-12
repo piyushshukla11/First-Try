@@ -123,6 +123,13 @@ try {
   await A2.until(() => A2.row(A2.welcome.id));
   ok(A2.welcome?.name === 'Alpha' && A2.welcome?.team === 0 && A2.row(A2.welcome.id)?.[11] === 1, 'a reconnecting player keeps name, team and kills');
 
+  // a Domination room: three points in the snapshot
+  const D = client({ room: 'domtest', name: 'Delta', bots: 2, map: 'city', mode: 'dom' });
+  await D.ready;
+  await D.until(() => D.welcome && D.last);
+  ok(D.welcome?.mode === 'dom' && D.welcome?.team != null && D.last?.m?.pts?.length === 3 && D.last?.m?.limit === 200, 'a Domination room sends three capture points and a 200-point limit');
+  D.ws.close();
+
   for (const c of [A2, B, C]) c.ws.close();
   await sleep(400);
   ok((await api('srvtest')).exists === true, 'an empty room is kept for a minute (so people can rejoin)');

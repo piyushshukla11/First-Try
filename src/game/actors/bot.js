@@ -332,6 +332,22 @@ export class BotBrain {
 
   wander() {
     const { world } = this.g;
+    // Domination: go for points your team doesn't hold (mostly), or guard one it does
+    const pts = this.g.points;
+    if (pts.length && this.a.team != null && Math.random() < 0.85) {
+      const mine = (p) => p.owner === this.a.team && !(p.n[0] && p.n[1]);
+      const want = pts.filter((p) => !mine(p));
+      const pool = want.length && Math.random() < 0.8 ? want : pts;
+      // nearer points are likelier
+      const w = pool.map((p) => 1 / (8 + Math.hypot(p.x - this.a.x, p.z - this.a.z) + Math.abs(p.y - this.a.body.y) * 6));
+      let r = Math.random() * w.reduce((x, y) => x + y, 0);
+      const p = pool.find((_, i) => (r -= w[i]) <= 0) || pool[0];
+      const ang = Math.random() * Math.PI * 2;
+      const d = Math.random() * p.r * 0.7;
+      const q = world.nearestFree(p.level, p.x + Math.cos(ang) * d, p.z + Math.sin(ang) * d);
+      this.planRoute(p.level, q.x, q.z);
+      return;
+    }
     let level = this.level;
     if (world.levels > 1 && Math.random() < (world.openSky ? 0.22 : 0.3)) {
       if (world.openSky) level = level === 0 ? 1 : 0;

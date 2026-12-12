@@ -158,6 +158,15 @@ export class CityWorld extends BaseWorld {
     return { level: 0, ...this.randomFree(0, rnd, true, filter) };
   }
 
+  // Domination: the west end of the avenue, the fountain in the square, the east end of the avenue
+  domPoints() {
+    return [
+      { id: 'A', level: 0, x: -46, z: 0, r: 5.5 },
+      { id: 'B', level: 0, x: 0, z: -19, r: 6.5 },
+      { id: 'C', level: 0, x: 46, z: 0, r: 5.5 },
+    ].map((p) => ({ ...p, y: 0 }));
+  }
+
   crateSpots(L) {
     return L === 0 ? { count: 14, types: ['street', 'plaza', 'yard', 'park'], spacing: 14 } : { count: 5, types: ['roof'], spacing: 8 };
   }

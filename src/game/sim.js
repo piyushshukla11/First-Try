@@ -29,7 +29,8 @@ export class GameSim {
     this.hitHandler = null; // online client: report hits to the server instead of applying damage
     this.events = [];
     this.battle = false;
-    this.mode = 'ffa'; // 'ffa' | 'tdm'
+    this.mode = 'ffa'; // 'ffa' | 'tdm' | 'dom'
+    this.points = []; // Domination capture points
     this.teamScore = [0, 0];
   }
 
@@ -38,8 +39,12 @@ export class GameSim {
     if (a?.isDecoy) a = a.owner;
     if (b?.isDecoy) return !!a && a !== b.owner && this.hostile(a, b.owner);
     if (!a || !b || a === b) return false;
-    if (this.mode !== 'tdm' || a.team == null || b.team == null) return true;
+    if (!this.teams || a.team == null || b.team == null) return true;
     return a.team !== b.team;
+  }
+
+  get teams() {
+    return this.mode === 'tdm' || this.mode === 'dom';
   }
 
   // the team with fewer fighters (ties go to red)
@@ -56,7 +61,9 @@ export class GameSim {
     this.teamScore = [0, 0];
     this.bots = [];
     this.rebuild();
-    const tdm = mode === 'tdm';
+    const tdm = this.teams;
+    this.points = mode === 'dom' && this.world.domPoints ? this.world.domPoints().map((p) => ({ ...p, owner: null, prog: 0, n: [0, 0] })) : [];
+    this.domT = 0;
     if (this.player) this.player.team = tdm ? 0 : null;
     for (const r of this.remotes) r.team = tdm ? r.team ?? this.smallerTeam(r) : null;
     if (on) {
@@ -93,7 +100,7 @@ export class GameSim {
 
   // level: force a storey (explore mode); otherwise the map picks a spot for the fighter's team
   spawn(a, level) {
-    const team = this.mode === 'tdm' ? a.team : null;
+    const team = this.teams ? a.team : null;
     const pick = () => (level != null ? { level, ...this.world.randomFree(level) } : this.world.spawnPoint(team));
     let p = pick();
     for (let k = 0; k < 20; k++) {
@@ -139,7 +146,7 @@ export class GameSim {
   }
 
   sideOf(a) {
-    return this.mode === 'tdm' && a.team != null ? `t${a.team}` : `a${a.id}`;
+    return this.teams && a.team != null ? `t${a.team}` : `a${a.id}`;
   }
 
   allies(a) {
@@ -486,6 +493,7 @@ export class GameSim {
     this.now += dt;
     const now = this.now;
     this.#updateAbilities(dt, now);
+    if (this.mode === 'dom' && this.authority && (this.battle || this.remotes.length)) this.#updatePoints(dt);
     for (const a of this.actors) {
       if (a.proxy) continue; // drawn from network snapshots
       if (!a.alive) {
@@ -543,6 +551,35 @@ export class GameSim {
           }
         }
       }
+    }
+  }
+
+  // Domination: standing in a circle captures it (faster with more teammates, frozen while contested);
+  // every point held scores 1 every 2 s
+  #updatePoints(dt) {
+    for (const p of this.points) {
+      const n = [0, 0];
+      for (const a of this.actors) if (a.alive && a.team != null && Math.hypot(a.x - p.x, a.z - p.z) < p.r && Math.abs(a.body.y - p.y) < 2) n[a.team]++;
+      p.n = n;
+      if ((n[0] && n[1]) || (!n[0] && !n[1])) continue;
+      const t = n[0] ? 0 : 1;
+      const dir = t === 0 ? -1 : 1; // red pulls toward -100, blue toward +100
+      const rate = (100 / 7) * Math.min(2, 1 + (n[t] - 1) * 0.5);
+      const before = p.prog;
+      p.prog = Math.max(-100, Math.min(100, p.prog + dir * rate * dt));
+      if (p.owner != null && p.owner !== t && Math.sign(p.prog) !== Math.sign(before) && before !== 0) {
+        this.events.push({ type: 'point', point: p, team: null, from: p.owner });
+        p.owner = null;
+      }
+      if (p.owner !== t && Math.abs(p.prog) >= 100) {
+        p.owner = t;
+        this.events.push({ type: 'point', point: p, team: t });
+      }
+    }
+    this.domT += dt;
+    while (this.domT >= 2) {
+      this.domT -= 2;
+      for (const p of this.points) if (p.owner != null) this.teamScore[p.owner]++;
     }
   }
 

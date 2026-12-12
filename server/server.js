@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { getMap, MAPS, MODES } from '../src/game/maps.js';
+import { getMap, MAPS, MODES, isTeamMode } from '../src/game/maps.js';
 import { GameSim } from '../src/game/sim.js';
 import { Actor } from '../src/game/actors/actor.js';
 import { characterFor, heroById, DEFAULT_HERO } from '../src/game/actors/characters.js';
@@ -101,13 +101,13 @@ class Room {
     const a = new Actor(characterFor(heroById(hero || DEFAULT_HERO).id, nm, { accent: color }), true);
     a.remote = true;
     a.ws = ws;
-    if (this.mode === 'tdm') a.team = this.sim.smallerTeam();
+    if (isTeamMode(this.mode)) a.team = this.sim.smallerTeam();
     // back after a dropped connection: keep score and team
     const back = this.recent.get(nm);
     if (back && Date.now() - back.at < 120000 && back.match === this.matchNo) {
       a.kills = back.kills;
       a.deaths = back.deaths;
-      if (this.mode === 'tdm' && back.team != null) a.team = back.team;
+      if (isTeamMode(this.mode) && back.team != null) a.team = back.team;
     }
     this.recent.delete(nm);
     clearTimeout(this.closeTimer);
@@ -212,9 +212,9 @@ class Room {
     const mt = this.match;
     if (!mt.over) {
       sim.update(TICK);
-      if (this.mode === 'tdm') {
+      if (isTeamMode(this.mode)) {
         const [r, b] = sim.teamScore;
-        if (Math.max(r, b) >= MATCH.teamLimit || sim.now >= mt.endsAt) {
+        if (Math.max(r, b) >= MODES[this.mode].online || sim.now >= mt.endsAt) {
           const win = r === b ? null : r > b ? 0 : 1;
           Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: win == null ? 'Draw' : ['Red', 'Blue'][win], winnerTeam: win, winnerId: null });
           console.log(`[${this.code}] match over, ${mt.winner} (${r}-${b})`);
@@ -231,6 +231,7 @@ class Room {
       if (sim.now >= mt.restartAt) {
         // new match: reset scores, respawn everyone
         sim.teamScore = [0, 0];
+        for (const p of sim.points) Object.assign(p, { owner: null, prog: 0, n: [0, 0] });
         this.matchNo++;
         for (const a of sim.actors) {
           a.kills = 0;
@@ -247,6 +248,7 @@ class Room {
       else if (e.type === 'kill') this.events.push({ k: 'kill', victim: e.target.name, vid: e.target.id, killer: e.attacker?.name || null, kid: e.attacker?.id ?? null, head: !!e.head, w: e.weapon || null });
       else if (e.type === 'respawn') this.events.push({ k: 'respawn', id: e.actor.id, ...this.spawnMsg(e.actor) });
       else if (e.type === 'ability' && !e.replica) this.events.push({ k: 'ab', by: e.actor.id, id: e.id, x: r2(e.at.x), y: r2(e.at.y), z: r2(e.at.z), yaw: r2(e.at.yaw ?? 0) });
+      else if (e.type === 'point') this.events.push({ k: 'pt', id: e.point.id, team: e.team ?? null, from: e.from ?? null });
       else if (e.type === 'knock') this.events.push({ k: 'kb', to: e.target.id, vx: r2(e.vx), vz: r2(e.vz), vy: r2(e.vy) });
     }
     if (++this.tickN % SNAP_EVERY) return;
@@ -280,7 +282,7 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const m = { mode: this.mode, map: this.map, limit: this.mode === 'tdm' ? MATCH.teamLimit : MATCH.limit, ts: sim.teamScore, winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const m = { mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
     const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);

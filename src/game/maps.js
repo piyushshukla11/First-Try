@@ -21,9 +21,11 @@ export const MAPS = {
 };
 export const MAP_IDS = Object.keys(MAPS);
 export const MODES = {
-  ffa: { id: 'ffa', name: 'Free-for-all', short: 'FFA' },
-  tdm: { id: 'tdm', name: 'Team deathmatch', short: 'TDM' },
+  ffa: { id: 'ffa', name: 'Free-for-all', short: 'FFA', teams: false, limits: [10, 20, 30], online: 25, unit: 'kills' },
+  tdm: { id: 'tdm', name: 'Team deathmatch', short: 'TDM', teams: true, limits: [25, 40, 60], online: 50, unit: 'team kills' },
+  dom: { id: 'dom', name: 'Domination', short: 'DOM', teams: true, limits: [100, 200, 300], online: 200, unit: 'points' },
 };
+export const isTeamMode = (mode) => !!MODES[mode]?.teams;
 export const TEAMS = [
   { id: 0, name: 'Red', color: '#ef4444', soft: '#fca5a5' },
   { id: 1, name: 'Blue', color: '#3b82f6', soft: '#93c5fd' },

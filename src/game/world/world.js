@@ -91,6 +91,15 @@ export class World extends BaseWorld {
     return { level: L, ...this.randomFree(L, rnd, true, filter) };
   }
 
+  // Domination: west wing low, core hall in the middle, east wing high
+  domPoints() {
+    return [
+      { id: 'A', level: 1, x: -21, z: 4 },
+      { id: 'B', level: 4, x: 0, z: -7 },
+      { id: 'C', level: 7, x: 21, z: 4 },
+    ].map((p) => ({ ...p, ...this.nearestFree(p.level, p.x, p.z), y: p.level * STOREY, r: 4.5 }));
+  }
+
   crateSpots(L) {
     return { count: 6, types: ['corridor', 'lobby', 'roof'] };
   }

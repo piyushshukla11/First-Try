@@ -260,3 +260,12 @@ td.ping { font-size: 11px; padding-left: 10px; }
 @media (max-height: 900px) {
   .herodetail .abil-row .muted { display: none; }
 }
+
+/* domination */
+.ptbadge { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font-weight: 800; font-size: 12.5px; border: 2px solid rgba(255, 255, 255, 0.45); background: linear-gradient(to top, var(--pc) var(--prog), transparent var(--prog)); color: #fff; opacity: 0.95; }
+.ptbadge.own-0 { border-color: #ef4444; box-shadow: 0 0 0 1px #ef4444 inset; }
+.ptbadge.own-1 { border-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6 inset; }
+.ptbadge.contested { animation: ptblink 0.5s infinite alternate; }
+.ptbadge.here { outline: 2px solid #fde68a; outline-offset: 2px; }
+@keyframes ptblink { from { opacity: 1; } to { opacity: 0.45; } }
+.point-tag { position: absolute; left: 0; top: 0; padding: 1px 7px; border: 2px solid; border-radius: 6px; font: 800 13px ui-sans-serif, system-ui; background: rgba(8, 9, 11, 0.55); pointer-events: none; white-space: nowrap; }

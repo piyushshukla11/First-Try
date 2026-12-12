@@ -1,7 +1,7 @@
 // Rendering + input. Owns the Three.js scene and drives the player; game rules live in sim.js.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { getMap, TEAMS } from './maps.js';
+import { getMap, TEAMS, MODES, isTeamMode } from './maps.js';
 import { buildScene } from './render/buildScene.js';
 import { buildRealScene } from './render/realScene.js';
 import { buildCityScene, buildCityXray } from './render/cityScene.js';
@@ -128,7 +128,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   const figures = new Map();
   const figureFor = (a) => {
     if (!figures.has(a)) {
-      const team = sim.mode === 'tdm' && a.team != null ? TEAMS[a.team] : null;
+      const team = sim.teams && a.team != null ? TEAMS[a.team] : null;
       const f = makeHumanoid({ color: team ? team.color : a.char.color || a.char.accent || '#9ca3af', gunMats: gunMaterials(), weapon: a.char.weapon || 'rifle' });
       f.team = a.team;
       f.root.userData.h = f;
@@ -623,7 +623,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         if (!p) continue;
         const el = tagPool[t++];
         const mate = !sim.hostile(player, b);
-        const col = sim.mode === 'tdm' && b.team != null ? TEAMS[b.team].soft : null;
+        const col = sim.teams && b.team != null ? TEAMS[b.team].soft : null;
         const html = `<span${col ? ` style="color:${col}"` : ''}>${mate ? '◆ ' : ''}${b.name}</span><i style="width:${Math.max(0, b.health).toFixed(0)}%${col ? `;background:${col}` : ''}"></i>`;
         if (el.dataset.h !== html) {
           el.innerHTML = html;
@@ -682,6 +682,21 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       const mate = !sim.hostile(player, b);
       drawMarker(ctx, T, b.x, b.z, b.yaw, mate ? TEAMS[b.team]?.color || '#60a5fa' : '#ef4444', false);
     }
+    if (sim.mode === 'dom' && S.mode !== 'explore') {
+      for (const p of sim.points) {
+        if (world.floorOf(p.y + 0.1) !== L) continue;
+        ctx.strokeStyle = p.owner == null ? '#e5e5e5' : TEAMS[p.owner].color;
+        ctx.lineWidth = 2 * dpr;
+        ctx.beginPath();
+        ctx.arc(T.X(p.x), T.Y(p.z), Math.max(6 * dpr, p.r * T.s), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.font = `bold ${11 * dpr}px ui-sans-serif, system-ui`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(p.id, T.X(p.x), T.Y(p.z));
+      }
+    }
     if (S.mode !== 'explore') {
       for (const c of crates) {
         if (c.level !== L) continue;
@@ -704,6 +719,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       }
       if (e.type === 'fx') {
         afx.ring(e.kind, e.at, 1.5, 0.4);
+        continue;
+      }
+      if (e.type === 'point') {
+        pointNews(e.point.id, e.team, e.from);
         continue;
       }
       if (e.type === 'shot') {
@@ -731,7 +750,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         audio.sfx('hurt');
         S.hurtFrom = e.attacker ? yawTo(e.attacker.x - player.x, e.attacker.z - player.z) : null;
       } else if (e.type === 'kill') {
-        S.feed.push({ t: performance.now(), killer: e.attacker?.name || '—', victim: e.target.name, head: e.head, weapon: e.weapon, you: e.attacker === player || e.target === player, kt: sim.mode === 'tdm' ? e.attacker?.team ?? null : null, vt: sim.mode === 'tdm' ? e.target.team ?? null : null });
+        S.feed.push({ t: performance.now(), killer: e.attacker?.name || '—', victim: e.target.name, head: e.head, weapon: e.weapon, you: e.attacker === player || e.target === player, kt: sim.teams ? e.attacker?.team ?? null : null, vt: sim.teams ? e.target.team ?? null : null });
         if (e.attacker === player) {
           audio.sfx('kill');
           S.banner = { t: performance.now(), name: e.target.name, head: e.head };
@@ -748,6 +767,71 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   }
 
   const r2 = (v) => Math.round(v * 100) / 100;
+  // Domination: a point changed hands
+  function pointNews(id, team, from) {
+    const t = performance.now();
+    const text = team == null ? `${TEAMS[from]?.name || ''} lost ${id}` : `${TEAMS[team].name} captured ${id}`;
+    S.feed.push({ t, killer: team == null ? TEAMS[from]?.name || '' : TEAMS[team].name, victim: team == null ? `lost ${id}` : `captured ${id}`, note: true, kt: team ?? from });
+    if (S.feed.length > 6) S.feed.shift();
+    S.notice = { text, t };
+    audio.sfx(team != null && team === player.team ? 'pickup' : 'switch');
+  }
+
+  // Domination markers: a coloured ring and a light beam over each point, and a floating letter
+  const pointFx = (world.domPoints?.() || []).map((p) => {
+    const g = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#e5e5e5', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(p.r - 0.18, p.r, 64).rotateX(-Math.PI / 2), ringMat);
+    ring.position.y = 0.04;
+    const fillMat = new THREE.MeshBasicMaterial({ color: '#e5e5e5', transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide });
+    const fill = new THREE.Mesh(new THREE.CircleGeometry(p.r - 0.18, 64).rotateX(-Math.PI / 2), fillMat);
+    fill.position.y = 0.03;
+    const beamMat = new THREE.MeshBasicMaterial({ color: '#e5e5e5', transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 30, 12, 1, true), beamMat);
+    beam.position.y = 15;
+    g.add(ring, fill, beam);
+    g.position.set(p.x, p.y, p.z);
+    g.visible = false;
+    scene.add(g);
+    const el = document.createElement('div');
+    el.className = 'point-tag';
+    el.textContent = p.id;
+    el.style.display = 'none';
+    overlay.appendChild(el);
+    return { id: p.id, g, ringMat, fillMat, beamMat, el, p };
+  });
+  function updatePoints() {
+    const on = sim.mode === 'dom' && sim.points.length && S.mode !== 'explore';
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    pointFx.forEach((f, i) => {
+      const pt = sim.points[i];
+      f.g.visible = !!on && S.view !== 'plan';
+      if (!on || !pt) {
+        f.el.style.display = 'none';
+        return;
+      }
+      const col = pt.owner == null ? '#e5e5e5' : TEAMS[pt.owner].color;
+      f.ringMat.color.set(col);
+      f.beamMat.color.set(col);
+      // the fill shows capture progress toward whoever is pulling it
+      f.fillMat.color.set(pt.prog < 0 ? TEAMS[0].color : pt.prog > 0 ? TEAMS[1].color : '#e5e5e5');
+      f.fillMat.opacity = 0.05 + (Math.abs(pt.prog) / 100) * 0.2;
+      const contested = pt.contested ?? (pt.n && pt.n[0] && pt.n[1]);
+      f.ringMat.opacity = contested ? 0.35 + 0.35 * Math.sin(performance.now() / 120) : 0.6;
+      const sp = S.view === 'fp' ? project(pt.x, pt.y + 3.2, pt.z, w, h) : null;
+      if (!sp) {
+        f.el.style.display = 'none';
+        return;
+      }
+      f.el.style.display = 'block';
+      f.el.style.color = col;
+      f.el.style.borderColor = col;
+      const d = Math.hypot(pt.x - player.x, pt.z - player.z);
+      f.el.textContent = d > 8 ? `${pt.id} ${Math.round(d)} m` : pt.id;
+      f.el.style.transform = `translate(-50%, -100%) translate(${sp[0].toFixed(1)}px, ${sp[1].toFixed(1)}px)`;
+    });
+  }
   // sound and rings for an ability (yours, a bot's, or another player's replayed from the network)
   function abilityFx(e) {
     const a = e.actor;
@@ -796,8 +880,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       floorCode: `${world.code}-${info.code}`,
       mapId: world.id,
       mapName: world.name,
-      team: sim.mode === 'tdm' ? player.team : null,
-      teamMode: sim.mode === 'tdm',
+      team: sim.teams ? player.team : null,
+      teamMode: sim.teams,
       room: rt.room,
       sub: rt.sub,
       area: rt.area,
@@ -846,6 +930,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
           cooldown: (def.cooldown || 1) + (def.duration || 0),
         };
       }),
+      points: sim.mode === 'dom' ? sim.points.map((p) => ({ id: p.id, owner: p.owner, prog: p.prog, contested: !!(p.contested ?? (p.n && p.n[0] && p.n[1])), here: player.alive && Math.hypot(player.x - p.x, player.z - p.z) < p.r && Math.abs(player.body.y - p.y) < 2 })) : null,
       haste: active(player, 'haste', now),
       fortify: active(player, 'fortify', now),
       feed: S.feed.filter((f) => tnow - f.t < 7000),
@@ -858,7 +943,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       cloak: active(player, 'cloak', now),
       xray: active(player, 'xray', now),
       online: net || S.netStatus === 'reconnecting' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null } : null,
-      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.mode === 'tdm' ? a.team ?? null : null, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
+      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.teams ? a.team ?? null : null, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
       stats: settings.stats ? { fps: S.fps || 0, ping: net ? S.ping ?? null : null, calls: renderer.info.render.calls, quality: settings.quality } : null,
       notice: S.notice && tnow - S.notice.t < 4000 ? S.notice.text : null,
       crouch: !!player.crouch,
@@ -871,7 +956,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         const m = S.match;
         if (!m) return null;
         const lead = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
-        return { mode: sim.mode, limit: m.limit, ts: sim.mode === 'tdm' ? [...sim.teamScore] : null, winnerTeam: m.winnerTeam ?? null, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
+        return { mode: sim.mode, limit: m.limit, ts: sim.teams ? [...sim.teamScore] : null, winnerTeam: m.winnerTeam ?? null, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
       })(),
     });
   }
@@ -945,6 +1030,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         player.name = m.name;
         player.team = m.team ?? null;
         sim.mode = m.mode || 'ffa';
+        sim.points = sim.mode === 'dom' && world.domPoints ? world.domPoints().map((p) => ({ ...p, owner: null, prog: 0, n: [0, 0] })) : [];
         S.room = m.room;
         S.netStatus = 'online';
         respawnAt(m.spawn);
@@ -988,7 +1074,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     S.netPlayers = m.n;
     if (m.m) {
       const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
-      const tdm = m.m.mode === 'tdm';
+      const tdm = isTeamMode(m.m.mode);
+      if (m.m.pts && sim.points.length === m.m.pts.length) {
+        m.m.pts.forEach(([owner, prog, contested], i) => Object.assign(sim.points[i], { owner: owner >= 0 ? owner : null, prog, contested: !!contested }));
+      }
       S.netMatch = {
         mode: m.m.mode || 'ffa',
         limit: m.m.limit,
@@ -1066,7 +1155,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         const src = proxies.get(e.from);
         sim.events.push({ type: 'damage', target: player, attacker: src || null, amount: e.amt });
       } else if (e.k === 'kill') {
-        const teamOf = (id) => (sim.mode !== 'tdm' ? null : id === myId ? player.team : [...proxies.values()].find((p) => p.netId === id)?.team ?? null);
+        const teamOf = (id) => (!sim.teams ? null : id === myId ? player.team : [...proxies.values()].find((p) => p.netId === id)?.team ?? null);
         S.feed.push({ t, killer: e.killer || '—', victim: e.victim, head: e.head, weapon: e.w, you: e.kid === myId || e.vid === myId, kt: teamOf(e.kid), vt: teamOf(e.vid) });
         if (e.kid === myId) {
           audio.sfx('kill');
@@ -1081,6 +1170,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         // someone else's ability: replay its effect here (walls, decoys, fields, team buffs)
         const who = proxies.get(e.by);
         if (who) sim.useAbility(who, e.id, { replica: true, at: { x: e.x, y: e.y, z: e.z, yaw: e.yaw } });
+      } else if (e.k === 'pt') {
+        pointNews(e.id, e.team, e.from);
       } else if (e.k === 'kb' && e.to === myId && player.alive) {
         Object.assign(player.body, { lvx: e.vx, lvz: e.vz, vy: e.vy, grounded: false });
       } else if (e.k === 'join' || e.k === 'leave') {
@@ -1156,7 +1247,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   function checkMatch() {
     const m = S.match;
     if (!m || m.over || !sim.battle) return;
-    if (sim.mode === 'tdm') {
+    if (sim.teams) {
       const [r, b] = sim.teamScore;
       if (Math.max(r, b) < m.limit && sim.now < m.endsAt) return;
       m.over = true;
@@ -1257,6 +1348,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     fx.update(dt);
     afx.sync(sim.walls, sim.fields);
     afx.update(dt);
+    updatePoints();
     S.hudT -= dt;
     if (S.hudT <= 0) {
       S.hudT = 0.1;
@@ -1325,9 +1417,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     S.botCount = botCount;
     S.matchMode = opts.mode || S.matchMode || 'ffa';
     S.paused = false;
-    const tdm = m === 'battle' && S.matchMode === 'tdm';
     S.lastOpts = { ...opts, mode: S.matchMode };
-    S.match = m === 'battle' ? { limit: opts.limit || (tdm ? 40 : 20), endsAt: sim.now + (opts.minutes || 8) * 60, over: false } : null;
+    S.match = m === 'battle' ? { limit: opts.limit || MODES[S.matchMode].limits[1], endsAt: sim.now + (opts.minutes || 8) * 60, over: false } : null;
     for (const a of sim.actors) a.diedAt = null;
     for (const [a, fig] of figures) {
       if (!a.isPlayer) {
@@ -1409,7 +1500,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
-      for (const el of [...labelPool, ...tagPool]) el.remove();
+      for (const el of [...labelPool, ...tagPool, ...pointFx.map((f) => f.el)]) el.remove();
     },
   };
 }

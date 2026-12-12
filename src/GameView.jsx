@@ -3,7 +3,7 @@ import { createGame } from './game/engine.js';
 import { POWERS } from './game/actors/powers.js';
 import { HEROES, heroById, botCharacter } from './game/actors/characters.js';
 import { WEAPONS, LOADOUT } from './game/actors/weapons.js';
-import { MAPS, MAP_IDS, MODES, TEAMS } from './game/maps.js';
+import { MAPS, MAP_IDS, MODES, TEAMS, isTeamMode } from './game/maps.js';
 import { roomInfo } from './game/net.js';
 
 const Key = ({ k }) => <kbd>{k}</kbd>;
@@ -13,7 +13,7 @@ const VIEWS = [
   ['fp', 'First Person'],
   ['plan', 'Map'],
 ];
-const LIMITS = { ffa: [10, 20, 30], tdm: [25, 40, 60] };
+const LIMITS = Object.fromEntries(Object.values(MODES).map((m) => [m.id, m.limits]));
 const teamName = (t) => (t == null ? '' : TEAMS[t].name);
 const teamColor = (t) => (t == null ? undefined : TEAMS[t].soft);
 
@@ -209,7 +209,7 @@ export default function GameView({ view, setView, onReady }) {
   const [board, setBoard] = useState(false);
   const [tab, setTab] = useState(() => (new URLSearchParams(location.search).get('room') ? 'online' : 'play'));
   const [bots, setBots] = useState(6);
-  const [limits, setLimits] = useState({ ffa: 20, tdm: 40 });
+  const [limits, setLimits] = useState(() => Object.fromEntries(Object.values(MODES).map((m) => [m.id, m.limits[1]])));
   const limit = limits[matchMode];
   const setLimit = (n) => setLimits((l) => ({ ...l, [matchMode]: n }));
   const [name, setName] = useState(() => localStorage.getItem('phaseline-name') || '');
@@ -425,6 +425,16 @@ export default function GameView({ view, setView, onReady }) {
               </span>
               <span className="sep" />
               <span className="muted small">FIRST TO {h.match.limit}</span>
+              {h.points && (
+                <>
+                  <span className="sep" />
+                  {h.points.map((p) => (
+                    <span key={p.id} className={`ptbadge ${p.owner != null ? `own-${p.owner}` : ''} ${p.contested ? 'contested' : ''} ${p.here ? 'here' : ''}`} style={{ '--prog': `${Math.abs(p.prog)}%`, '--pc': p.prog < 0 ? TEAMS[0].color : TEAMS[1].color }}>
+                      {p.id}
+                    </span>
+                  ))}
+                </>
+              )}
               {h.team != null && (
                 <>
                   <span className="sep" />
@@ -567,7 +577,7 @@ export default function GameView({ view, setView, onReady }) {
           {battle && (board || !h.alive) && !over && (
             <div className={`panel board ${h.match?.ts ? 'wide' : ''}`}>
               <div className="mini-head mono">
-                SCOREBOARD · {MAPS[h.mapId]?.name.toUpperCase()} · {h.match?.ts ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL'}
+                SCOREBOARD · {MAPS[h.mapId]?.name.toUpperCase()} · {(MODES[h.match?.mode] || MODES.ffa).name.toUpperCase()}
                 {h.match ? ` · FIRST TO ${h.match.limit}` : ''}
               </div>
               {h.match?.ts ? (
@@ -727,7 +737,7 @@ export default function GameView({ view, setView, onReady }) {
                   </div>
                 </div>
                 <div className="field">
-                  <label>{matchMode === 'tdm' ? 'Team kills to win' : 'Kills to win'}</label>
+                  <label>{MODES[matchMode].unit[0].toUpperCase() + MODES[matchMode].unit.slice(1)} to win</label>
                   <div className="seg">
                     {LIMITS[matchMode].map((n) => (
                       <button key={n} className={limit === n ? 'on' : ''} onClick={() => setLimit(n)}>
@@ -737,7 +747,7 @@ export default function GameView({ view, setView, onReady }) {
                   </div>
                 </div>
                 <div className="roster">
-                  {matchMode === 'tdm' && (
+                  {isTeamMode(matchMode) && (
                     <span className="chip">
                       <i style={{ background: TEAMS[0].color }} />
                       You <span className="muted">· {TEAMS[0].name} team</span>
@@ -745,7 +755,7 @@ export default function GameView({ view, setView, onReady }) {
                   )}
                   {Array.from({ length: bots }, (_, i) => botCharacter(i)).map((c, i) => (
                     <span key={c.id} className="chip">
-                      <i style={{ background: matchMode === 'tdm' ? TEAMS[i % 2 === 0 ? 1 : 0].color : c.color }} />
+                      <i style={{ background: isTeamMode(matchMode) ? TEAMS[i % 2 === 0 ? 1 : 0].color : c.color }} />
                       {c.name} <span className="muted">{c.role} · {WEAPONS[c.weapon].name}</span>
                     </span>
                   ))}
@@ -797,7 +807,7 @@ export default function GameView({ view, setView, onReady }) {
                     ))}
                   </div>
                 </div>
-                <div className="muted small">Up to 6 players per room. Matches: first to 25 kills (team deathmatch: 50 team kills) or 10 minutes, then a new one starts.</div>
+                <div className="muted small">Up to 6 players per room. Matches: first to 25 kills (team deathmatch: 50 team kills; domination: 200 points) or 10 minutes, then a new one starts.</div>
                 <div className="row">
                   <button className="primary" onClick={join}>
                     Join “{roomCode}”
