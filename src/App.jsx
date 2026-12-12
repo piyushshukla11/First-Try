@@ -9,7 +9,12 @@ export default function App() {
   const [engine, setEngine] = useState(null);
   return (
     <div className="app">
-      <Suspense fallback={<div className="loading">Building the tower…</div>}>
+      <Suspense fallback={<div className="loading">
+            <b>
+              PHASE<span>LINE</span>
+            </b>
+            Loading
+          </div>}>
         <GameView view={view} setView={setView} onReady={setEngine} />
       </Suspense>
       {view === 'plan' && engine && (

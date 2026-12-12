@@ -150,6 +150,7 @@ function ProfileTab() {
         XP: {XP.kill} a kill (+{XP.head} headshot), {XP.flag} a flag capture, {XP.point} a point, {XP.match} a finished match, {XP.win} a win. Saved in this browser.
       </div>
       <button
+        className="resetkeys"
         onClick={() => {
           if (confirm('Reset your level and stats?')) {
             resetProfile();
@@ -841,7 +842,7 @@ export default function GameView({ view, setView, onReady }) {
               <span className="mono time">{mmss(h.match.left)}</span>
               <span className="sep" />
               <span className="muted small">FIRST TO {h.match.limit}</span>
-              {h.match.lead && (
+              {h.match.lead && h.match.lead.k > 0 && (
                 <>
                   <span className="sep" />
                   <span className={h.match.lead.you ? 'you' : ''}>

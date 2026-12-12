@@ -40,15 +40,17 @@ visit after that takes about a minute to wake up.
 
 ## Menus and matches
 
-- Main menu over an orbiting view of the chosen map: Play (map, mode, bots, kills to win), Online, Explore,
-  How to play, Settings. The map and mode you pick are remembered.
-- **Esc** opens the pause menu (offline matches freeze): resume, settings, floor plan, main menu.
-- Offline free-for-all: first to 10/20/30 kills or the most kills after 8 minutes, then a results screen.
-- Offline team deathmatch: you on Red with half the bots, the rest on Blue; first team to 25/40/60 kills.
-- Online: free-for-all to 25 kills or team deathmatch to 50 team kills, or 10 minutes; results for 12 s,
-  then a new match starts automatically.
-- Settings (saved in the browser): graphics quality, field of view, mouse sensitivity, volume,
-  invert Y, room labels.
+- Main menu over an orbiting view of the chosen map: Play (map, mode, character, loadout, bots, score to
+  win), Online, Explore, Profile, How to play, Settings. Your map, mode, character and loadout are remembered.
+- The menus and HUD use one flat style: solid dark panels, square corners, a single safety-orange accent
+  and condensed type (Barlow / Barlow Condensed, bundled so they work offline).
+- **Esc** opens the pause menu (offline matches freeze): resume, character, loadout, settings, map, main menu.
+- Five modes (see below): free-for-all, team deathmatch, domination, capture the flag and hunt. Offline
+  matches run 8 minutes or until the score limit (you choose it); online ones 10 minutes or FFA 25 kills,
+  TDM 50 team kills, Domination 200 points, CTF 3 captures, Hunt 12 kills. Results show for 12 s, with
+  awards, XP and a vote on the next map and mode, then the next match starts by itself.
+- Settings (saved in the browser): graphics quality, field of view, mouse sensitivity, volume, invert Y,
+  room labels, automatic quality, frame-rate display, crosshair and key bindings.
 
 ## The building
 
@@ -103,8 +105,8 @@ online; 8/12/20 offline.
 
 ## Capture the flag
 
-- Red's flag is at the west base, Blue's at the east (city: the two ends of the avenue; tower: west wing
-  floor 2, east wing floor 8). Touch the enemy flag to take it, bring it to your own flag to score; your
+- Red's flag is at the west base, Blue's at the east (city: the two ends of the avenue; docks: the west
+  and east berths; tower: west wing floor 2, east wing floor 8). Touch the enemy flag to take it, bring it to your own flag to score; your
   flag must be at home. Kill the carrier and the flag drops; touch your own dropped flag to send it home
   (it also goes home by itself after 25 s). Carriers can't stay invisible. First to 3/5/7 captures
   (online 3).
@@ -118,8 +120,9 @@ online; 8/12/20 offline.
 - Red vs Blue over three capture points (A, B, C). Stand in a circle to capture it: about 7 s alone,
   faster with teammates, frozen while an enemy is in it too. Each point you hold scores 1 every 2 s;
   first to 100/200/300 (online: 200) wins.
-- City: the west end of the avenue, the fountain in the market square, the east end. Tower: west wing
-  on floor 2, the core hall on floor 5, the east wing on floor 8.
+- City: the west end of the avenue, the fountain in the market square, the east end. Docks: Slipway
+  Lane, the middle of the container yard, Beacon Lane. Tower: west wing on floor 2, the core hall on
+  floor 5, the east wing on floor 8.
 - Points show as coloured rings with a light beam and a floating letter, on the minimap, and as
   A/B/C badges at the top that fill as they are captured. Bots go for points your team doesn't hold.
 
@@ -128,8 +131,8 @@ online; 8/12/20 offline.
 - Red vs Blue. Teams are balanced automatically (bots and humans fill the smaller team).
 - No friendly fire: your shots pass through teammates. Teammates are always marked on the minimap and
   have coloured name tags; soldiers wear their team colour.
-- Spawns: in the city, Red starts in the west half and Blue in the east; in the tower, Red in the west
-  wing and Blue in the east wing (any floor). Spawns avoid enemies.
+- Spawns: on the city and docks, Red starts in the west and Blue in the east; in the tower, Red in the
+  west wing and Blue in the east wing (any floor). Spawns avoid enemies.
 - HUD: team scores and the clock at the top, a two-column team scoreboard on Tab, team-coloured kill feed.
 
 ## Characters (`src/game/actors/characters.js`, abilities in `powers.js`, effects in `sim.js`)
@@ -194,14 +197,16 @@ phone sideways; the menus and HUD shrink to fit short screens.
 ## Modes
 
 - **Explore**: the brief's X-ray look (translucent walls, faint floors above/below). PgUp/PgDn jumps floors, V toggles walls.
-- **Battle**: free-for-all or team deathmatch against 2–8 bots. Walls are solid here, so X-Ray actually matters.
+- **Battle**: any of the five modes against 2–8 bots. Walls are solid here, so X-Ray actually matters.
   Bots patrol the whole building (they walk the stairs and ride the lift), react to sight and gunfire,
   strafe in fights, chase last-known positions and use their own powers.
 
 ## Controls
 
-Click to lock the mouse (or click-drag) · WASD/arrows walk · Shift run · Space jump · E/Q up/down at lift or
-stairs · Click fire · right-click aim · R reload · 5–9 / wheel guns · 1–4 powers · Tab scoreboard · Esc releases the mouse.
+Click to lock the mouse · WASD/arrows walk · Shift run · C crouch · Space jump · E/Q up/down at a lift or
+stair · Click fire · right-click aim · R reload · 5/6 or wheel switch guns · G grenade · 1/2 abilities ·
+3 or X ultimate · Tab scoreboard · Enter chat (T team chat) · F3 frame rate · Esc menu. Every key can be
+rebound in Settings; controllers and touch screens work too (see above).
 
 ## Weapons and grenades (`src/game/actors/weapons.js`)
 
@@ -226,12 +231,29 @@ stairs · Click fire · right-click aim · R reload · 5–9 / wheel guns · 1�
 
 ## Powers (`src/game/actors/powers.js`)
 
-| Key | Power | Effect |
-| --- | --- | --- |
-| 1 | X-Ray | 7 s: walls turn see-through, every fighter within 40 m is outlined, except invisible ones |
-| 2 | Phase | 4 s: walk through interior walls and furniture (not the facade); ends on the nearest free spot |
-| 3 | Blink | Skip up to 8 m forward past any barrier, onto free floor |
-| 4 | Cloak | 6 s invisible; firing breaks it; bots only notice you within 2.5 m |
+| Power | Who | Effect | Recharge |
+| --- | --- | --- | --- |
+| X-Ray | Lumen | 7 s: walls turn see-through, fighters within 40 m are outlined (not invisible ones) | 16 s |
+| Pulse | Lumen | Enemies within 30 m (not invisible ones) are revealed to your team for 4 s | 14 s |
+| Overwatch | Lumen, ultimate | Your whole team gets X-Ray for 6 s | charge |
+| Phase | Shade | 4 s: walk through walls and furniture (not the closed outer buildings) | 18 s |
+| Blink | Shade | Skip up to 8 m forward past anything in the way | 7 s |
+| Veilwalk | Shade, ultimate | Phase and invisible for 6 s | charge |
+| Cloak | Magpie | 6 s invisible; firing shows you for a moment | 20 s |
+| Decoy | Magpie | A copy of you runs forward for 6 s, drawing fire | 12 s |
+| Vanish | Magpie, ultimate | 8 s invisible, even while firing | charge |
+| Barrier | Bulwark | A 3 m wall for 10 s that stops bullets and people | 16 s |
+| Fortify | Bulwark | 40% less damage for 5 s | 16 s |
+| Bunker | Bulwark, ultimate | Walls on all four sides for 8 s | charge |
+| Leap | Kestrel | Launch forward and up, high enough to reach a roof | 9 s |
+| Shockwave | Kestrel | Knocks enemies in front back, 25 damage | 12 s |
+| Skyfall | Kestrel, ultimate | Leap high and slam down: up to 75 damage around you | charge |
+| Mend | Mender | A healing field: 14 HP/s for you and teammates for 6 s | 18 s |
+| Haste | Mender | You and nearby teammates move 45% faster for 4 s | 14 s |
+| Lifeline | Mender, ultimate | Every teammate healed to full and fortified for 3 s | charge |
+
+Invisible players (Cloak, Vanish, Veilwalk) can't be found by X-Ray or Pulse; only getting within about
+2.5 m gives them away. Flag carriers and the Hunter can't go invisible.
 
 To add a power: add an entry in `POWERS` (name, key, duration, cooldown), give characters its id in
 `actors/characters.js`, then apply its effect where the engine checks `active(actor, 'id', now)` (or give it
@@ -240,16 +262,18 @@ an `onUse` for an instant effect). The HUD picks new powers up automatically.
 ## Layout of the code
 
 ```
-src/game/maps.js   map registry (tower, city), modes and teams; worlds are built once and shared
-src/game/layout/   plan.js (tower programme) · process.js (trim, doors, walls, furniture) · city.js (city layout)
-                   stairs.js · grid.js (reachability grids of any size)
-src/game/world/    base.js (collision, door nudge, raycasts, spawns) · world.js (tower) · city.js (city)
-                   nav.js (A* grid per storey, split into connected areas, for bots)
-src/game/actors/   body.js (shared physics) · bot.js (AI) · powers.js · characters.js
-src/game/sim.js    game rules without rendering: shooting, damage, lift rides, respawns
-src/game/engine.js Three.js scene, input, first-person camera, labels, minimap, HUD feed
-src/game/render/   realScene.js (tower) · cityScene.js (city + its X-ray) · materials, textures, kit, guns,
-                   humanoids, first-person arms, effects, 2D plan
+src/game/maps.js   map registry (tower, city, docks), modes and teams; worlds are built once and shared
+src/game/layout/   plan.js (tower programme) · process.js (trim, doors, walls, furniture) · city.js (city
+                   layout + building/prop helpers) · docks.js (docks layout) · stairs.js · grid.js
+src/game/world/    base.js (collision, raycasts, spawns) · world.js (tower) · city.js (outdoor maps, from a
+                   map description) · nav.js (A* grid per storey, split into connected areas, for bots)
+src/game/actors/   body.js (physics) · bot.js (AI) · powers.js · characters.js · weapons.js · actor.js
+src/game/sim.js    game rules without rendering: shooting, damage, abilities, grenades, modes, respawns
+src/game/engine.js Three.js scene, input (keys, mouse, controller, touch), camera, HUD state, online client
+src/game/awards.js end-of-match awards · profile.js XP and stats · controls.js key bindings · audio.js · net.js
+src/game/render/   realScene.js (tower) · cityScene.js (outdoor maps + X-ray) · materials, textures, kit,
+                   guns, humanoids, first-person arms, ability effects, 2D plan
+src/GameView.jsx   menus, HUD, touch controls · server/server.js online rooms · tests/ (npm test)
 ```
 
 ## Performance

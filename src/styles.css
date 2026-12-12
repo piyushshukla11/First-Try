@@ -15,12 +15,17 @@
 html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
 body { font: 14px/1.4 'Barlow', ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
 button { font: inherit; color: inherit; }
+/* every button starts flat and dark; classes below dress them further */
+button { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+input[type='checkbox'], input[type='range'] { accent-color: var(--acc); }
 .mono, kbd, code { font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; }
 .muted { color: var(--dim); }
 .small { font-size: 11px; }
 
 .app { position: fixed; inset: 0; }
-.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); letter-spacing: 0.24em; font-size: 11px; text-transform: uppercase; }
+.loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--dim); font: 600 13px var(--cond); letter-spacing: 0.2em; text-transform: uppercase; }
+.loading b { font: 700 54px/1 var(--cond); letter-spacing: 0.01em; color: var(--text); }
+.loading b span { color: var(--acc); }
 
 .panel {
   background: var(--panel);
@@ -170,7 +175,7 @@ tr.you td { color: #fff; font-weight: 700; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
 .modal-head .x { background: none; border: 0; cursor: pointer; color: var(--dim); font-size: 15px; }
 .modal label { font-size: 11px; letter-spacing: 0.08em; color: #d1d5db; text-transform: uppercase; display: flex; justify-content: space-between; }
-.modal input[type='range'] { width: 100%; accent-color: var(--text); }
+.modal input[type='range'] { width: 100%; accent-color: var(--acc); }
 .checks { display: flex; flex-direction: column; gap: 6px; }
 .check { text-transform: none !important; letter-spacing: 0 !important; font-size: 13px !important; justify-content: flex-start !important; gap: 8px; cursor: pointer; }
 .seg { display: flex; gap: 4px; }
@@ -470,3 +475,13 @@ kbd { border-radius: var(--r); font-size: 12px; font-weight: 600; }
   .tabs button { font-size: 14px; padding: 4px 0 5px; }
   button.big { font-size: 17px; padding: 9px 14px; }
 }
+
+/* touch buttons and the scoreboard in the same language */
+.tb { font-family: var(--cond); font-size: 13px; text-transform: uppercase; }
+.tpowers .tb, .tb.tmenu, .tb.tscores, .tstairs .tb { border-radius: var(--r); }
+.tbtns .fire { background: rgba(255, 106, 31, 0.6); border-color: var(--acc); font-size: 18px; }
+.tb.on { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); }
+.tpowers .tb.ult { border-color: var(--acc); }
+.board, .modal, .endcard, .pausecard { background: rgba(14, 14, 13, 0.97); }
+.resetkeys { font-family: var(--cond); text-transform: uppercase; letter-spacing: 0.04em; }
+.check { font-size: 14px !important; }
