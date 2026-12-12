@@ -110,9 +110,9 @@ for (const b of sim.bots) console.log(`  ${b.name.padEnd(7)} ${b.team == null ? 
 if (mode === 'tdm') console.log(`team score: red ${sim.teamScore[0]} · blue ${sim.teamScore[1]}  friendly kills: ${friendly}`);
 
 let fails = 0;
-// (Hunt pulls everyone to wherever the Hunter is, and capture the flag to the two flags' storeys, so
-// allow those to miss one storey)
-if (allLevels.size < world.levels - ((mode === 'hunt' || mode === 'ctf') && world.levels > 2 ? 1 : 0)) (fails++, console.log('FAIL: bots did not reach every level'));
+// (objective modes pull bots to the objective's storeys: the Hunter, the flags, the points; so allow
+// those to miss one storey)
+if (allLevels.size < world.levels - (['hunt', 'ctf', 'dom'].includes(mode) && world.levels > 2 ? 1 : 0)) (fails++, console.log('FAIL: bots did not reach every level'));
 if (stuckEvents > 2) (fails++, console.log('FAIL: bots got stuck'));
 if (insideWall > 0) (fails++, console.log('FAIL: bots inside walls'));
 if (outside > 0) (fails++, console.log('FAIL: bots left the building'));
