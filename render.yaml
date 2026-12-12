@@ -1,0 +1,13 @@
+# One-click deploy on Render (free tier): builds the game and runs the multiplayer server,
+# which serves the game and the WebSocket on the same address.
+services:
+  - type: web
+    name: phaseline
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node server/server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

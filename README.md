@@ -11,6 +11,14 @@ npm run dev                             # dev server (online play needs `npm sta
 npm test                                # layout + headless battle checks
 ```
 
+## Deploy (free, so friends can play from anywhere)
+
+Vercel can't host the multiplayer part (it needs a long-lived WebSocket server), so use Render:
+open https://render.com/deploy?repo=https://github.com/piyushshukla11/First-Try , sign in with
+GitHub and press **Apply**. `render.yaml` builds the game and starts `server/server.js`, which serves the
+game and the online rooms on one https address. Free instances sleep after ~15 idle minutes; the first
+visit after that takes about a minute to wake up.
+
 ## Look and feel
 
 - Realistic rendering: procedural textures (wood, carpet, terrazzo, tiles, concrete, plaster, fabric,
