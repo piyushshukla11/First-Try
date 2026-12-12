@@ -407,6 +407,146 @@ function Controls() {
   );
 }
 
+// Phones and tablets: a coarse pointer (a finger) and no fine one (a mouse)
+const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia?.('(pointer: fine)').matches;
+
+// On-screen controls: a stick wherever the left thumb lands, drag anywhere on the right to look,
+// and buttons. Each finger is tracked by its pointer id, so moving, looking and firing work together.
+// keep a finger's moves coming to the control it started on (even when it slides off)
+const capture = (e) => {
+  try {
+    e.currentTarget.setPointerCapture(e.pointerId);
+  } catch {
+    /* the pointer is already gone */
+  }
+};
+
+function TouchControls({ api, h, setBoard }) {
+  const stick = useRef(null); // { id, x0, y0 }
+  const look = useRef(new Map()); // pointer id -> last x, y
+  const [knob, setKnob] = useState(null);
+  const [crouch, setCrouch] = useState(false);
+  const [aim, setAim] = useState(false);
+  const R = 56;
+  const onStick = {
+    onPointerDown: (e) => {
+      capture(e);
+      stick.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY };
+      setKnob({ x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 });
+    },
+    onPointerMove: (e) => {
+      const s = stick.current;
+      if (!s || s.id !== e.pointerId) return;
+      let dx = e.clientX - s.x0;
+      let dy = e.clientY - s.y0;
+      const d = Math.hypot(dx, dy);
+      if (d > R) {
+        dx = (dx / d) * R;
+        dy = (dy / d) * R;
+      }
+      api.stick(dx / R, dy / R);
+      setKnob({ x0: s.x0, y0: s.y0, dx, dy });
+    },
+  };
+  const endStick = (e) => {
+    if (stick.current?.id !== e.pointerId) return;
+    stick.current = null;
+    api.stick(0, 0);
+    setKnob(null);
+  };
+  // drag to look (also while holding the fire button)
+  const lookDown = (e) => {
+    capture(e);
+    look.current.set(e.pointerId, [e.clientX, e.clientY]);
+  };
+  const lookMove = (e) => {
+    const p = look.current.get(e.pointerId);
+    if (!p) return;
+    api.look(e.clientX - p[0], e.clientY - p[1]);
+    look.current.set(e.pointerId, [e.clientX, e.clientY]);
+  };
+  const lookUp = (e) => look.current.delete(e.pointerId);
+  const tap = (name) => ({
+    onPointerDown: (e) => {
+      e.stopPropagation();
+      api.action(name);
+    },
+  });
+  const pw = h.powers || [];
+  return (
+    <div className="touchui">
+      <div className="tz-left" {...onStick} onPointerUp={endStick} onPointerCancel={endStick} />
+      <div className="tz-right" onPointerDown={lookDown} onPointerMove={lookMove} onPointerUp={lookUp} onPointerCancel={lookUp} />
+      {knob && (
+        <div className="tstick" style={{ left: knob.x0, top: knob.y0 }}>
+          <i style={{ transform: `translate(${knob.dx}px, ${knob.dy}px)` }} />
+        </div>
+      )}
+      <button className="tb tmenu" onPointerDown={(e) => (e.stopPropagation(), api.stop())}>
+        ❚❚
+      </button>
+      <button className="tb tscores" onPointerDown={(e) => (e.stopPropagation(), setBoard(true))} onPointerUp={() => setBoard(false)} onPointerCancel={() => setBoard(false)} onPointerLeave={() => setBoard(false)}>
+        ☰
+      </button>
+      <div className="tbtns">
+        <button
+          className="tb fire"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            lookDown(e);
+            api.fire(true);
+          }}
+          onPointerMove={lookMove}
+          onPointerUp={(e) => (lookUp(e), api.fire(false))}
+          onPointerCancel={(e) => (lookUp(e), api.fire(false))}
+        >
+          FIRE
+        </button>
+        <button className={`tb aim ${aim ? 'on' : ''}`} onPointerDown={(e) => (e.stopPropagation(), api.aim(!aim), setAim(!aim))}>
+          AIM
+        </button>
+        <button className="tb jump" {...tap('jump')}>
+          JUMP
+        </button>
+        <button className={`tb crouch ${crouch ? 'on' : ''}`} onPointerDown={(e) => (e.stopPropagation(), api.crouch(!crouch), setCrouch(!crouch))}>
+          CROUCH
+        </button>
+        <button className="tb reload" {...tap('reload')}>
+          R
+        </button>
+        <button className="tb swap" {...tap('switch')}>
+          ⇄
+        </button>
+        <button className="tb nade" {...tap('grenade')}>
+          G{h.grenade ? <small>{h.grenade.count}</small> : null}
+        </button>
+      </div>
+      <div className="tpowers">
+        {pw.map((p, i) => (
+          <button key={p.id} className={`tb pw ${p.ult ? 'ult' : ''} ${p.active ? 'on' : ''} ${(p.ult ? p.charge < 100 : p.cd > 0) ? 'cd' : ''}`} {...tap(['ability1', 'ability2', 'ultimate'][i])}>
+            {p.name}
+            <small>{p.ult ? `${p.charge}%` : p.cd > 0 ? Math.ceil(p.cd) : ''}</small>
+          </button>
+        ))}
+      </div>
+      {h.prompt && (
+        <div className="tstairs">
+          {h.prompt.up && (
+            <button className="tb" {...tap('floorUp')}>
+              ▲ UP
+            </button>
+          )}
+          {h.prompt.down && (
+            <button className="tb" {...tap('floorDown')}>
+              ▼ DOWN
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function GameView({ view, setView, onReady }) {
   const [mapId, setMapId] = useState(() => (MAPS[localStorage.getItem('phaseline-map')] ? localStorage.getItem('phaseline-map') : 'tower'));
   const [matchMode, setMatchMode] = useState(() => (MODES[localStorage.getItem('phaseline-mode')] ? localStorage.getItem('phaseline-mode') : 'ffa'));
@@ -575,12 +715,13 @@ export default function GameView({ view, setView, onReady }) {
   };
   const resume = () => {
     setDismissed(true);
-    eng.current.lock();
+    if (TOUCH) eng.current.touch.start();
+    else eng.current.lock();
   };
   const inMatch = h && (mode === 'battle' || mode === 'online');
 
   return (
-    <div className={`gameview ${view === 'plan' ? 'hidden' : ''}`}>
+    <div className={`gameview ${view === 'plan' ? 'hidden' : ''} ${h?.touch && fp ? 'touchmode' : ''}`}>
       <div ref={host} className="stage" />
       <div ref={overlay} className={`labels ${fp ? '' : 'off'}`} />
 
@@ -980,13 +1121,15 @@ export default function GameView({ view, setView, onReady }) {
             </div>
           )}
 
+          {h.touch && fp && !paused && !over && h.alive && <TouchControls api={eng.current.touch} h={h} setBoard={setBoard} />}
+
           {paused && (
             <div className="modal-back pause" onMouseDown={(e) => e.target === e.currentTarget && resume()}>
               <div className="panel pausecard">
                 <div className="end-title">{h.alive || !battle ? (inMatch ? 'PAUSED' : 'READY') : 'ELIMINATED'}</div>
                 <div className="muted small">{mode === 'online' ? 'Online matches keep running while you are in this menu.' : inMatch ? 'The match is frozen.' : MAPS[h.mapId]?.outdoor ? 'Walk the map.' : 'Walk the building.'}</div>
                 <button className="primary big" onClick={resume}>
-                  {inMatch ? 'Resume' : 'Start walking'} <span className="small">click to capture the mouse</span>
+                  {inMatch ? 'Resume' : 'Start walking'} <span className="small">{TOUCH ? 'tap to play' : 'click to capture the mouse'}</span>
                 </button>
                 {online && online.status === 'online' && (
                   <div className="field roompanel">

@@ -150,6 +150,14 @@ Bots play the same characters and use their abilities. Online, the server applie
 healing, walls) and relays them so every player sees the same walls, decoys and fields.
 `tests/abilities.test.mjs` checks each ability does what it says.
 
+## Phones and tablets
+
+On a touch screen (no mouse), tapping Play/Resume starts touch controls instead of capturing the mouse:
+a stick wherever your left thumb lands, drag anywhere on the right half to look (also while holding
+FIRE), and buttons for fire, aim, jump, crouch, reload, switch gun, grenade, both abilities and the
+ultimate, stairs up/down when you're at a stair, ❚❚ to pause and ☰ (hold) for the scores. Hold the
+phone sideways; the menus and HUD shrink to fit short screens.
+
 ## Profile, settings and controllers
 
 - **Profile** (menu tab): level and rank, XP bar, matches, wins, kills, deaths, K/D, headshots, flag

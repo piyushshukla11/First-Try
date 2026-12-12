@@ -175,6 +175,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     mode: 'explore',
     xrayLook: false,
     keys: new Set(),
+    touch: { on: false, lx: 0, ly: 0, crouch: false }, // on-screen controls (touch screens)
     locked: false,
     dragging: false,
     firing: false,
@@ -1139,7 +1140,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       prompt: S.prompt ? { kind: S.prompt.kind, up: S.prompt.up, down: S.prompt.down } : null,
       riding: player.riding ? world.levelInfo(player.riding.to).name : null,
       arrived: tnow - S.arrivedAt < 1200 ? info.name : null,
-      locked: S.locked || padActive(),
+      locked: S.locked || padActive() || (S.touch.on && S.view === 'fp'),
+      touch: S.touch.on,
       pad: !!S.pad,
       crosshair: settings.crosshair,
       xrayLook: S.xrayLook,
@@ -1642,7 +1644,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   function pollPad(dt) {
     const gp = [...(navigator.getGamepads?.() || [])].find((g) => g && g.connected);
     if (!gp) {
-      S.pad = null;
+      // touch screens: the on-screen stick drives the same path as a controller's left stick
+      const t = S.touch;
+      S.pad = t.on && S.view === 'fp' ? { lx: t.lx, ly: t.ly, crouch: t.crouch } : null;
       return;
     }
     const dz = (v = 0) => (Math.abs(v) < 0.18 ? 0 : (v - Math.sign(v) * 0.18) / 0.82);
@@ -1890,6 +1894,39 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     lock: () => {
       S.padPaused = false;
       canvas.requestPointerLock?.()?.catch?.(() => {});
+    },
+    // touch controls (phones and tablets): the on-screen stick, look drags and buttons
+    touch: {
+      start: () => {
+        audio.unlockAudio();
+        S.touch.on = true;
+      },
+      stop: () => {
+        Object.assign(S.touch, { on: false, lx: 0, ly: 0, crouch: false });
+        S.firing = false;
+        S.aiming = false;
+      },
+      stick: (lx, ly) => Object.assign(S.touch, { lx, ly }),
+      // dx, dy: how far the finger moved, in CSS pixels
+      look: (dx, dy) => {
+        if (S.view !== 'fp') return;
+        const k = 0.0042 * settings.sens * (camera.fov / settings.fov);
+        player.yaw -= dx * k;
+        player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k * (settings.invertY ? -1 : 1)));
+        vm.look(dx * 0.6, dy * 0.6);
+      },
+      fire: (on) => {
+        S.firing = on;
+        if (on) S.pressFresh = true;
+      },
+      aim: (on) => (S.aiming = on),
+      crouch: (on) => (S.touch.crouch = on),
+      action: (name) => {
+        if (S.view !== 'fp') return;
+        if (name === 'switch') {
+          if (arms.cycle(1, sim.now)) audio.sfx('switch');
+        } else doAction(name);
+      },
     },
     getLevel: () => levelOf(player),
     getPlayer: () => ({ x: player.x, z: player.z, yaw: player.yaw, level: levelOf(player) }),

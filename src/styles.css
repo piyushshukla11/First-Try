@@ -340,3 +340,49 @@ td.ping { font-size: 11px; padding-left: 10px; }
 .huntbadge.you { color: #fff; background: #b91c1c; padding: 1px 8px; border-radius: 6px; animation: huntpulse 1.4s ease-in-out infinite; }
 @keyframes huntpulse { 50% { background: #ef4444; } }
 .hunt-mark { color: #f87171; }
+
+/* Touch controls (phones and tablets) */
+.touchui { position: absolute; inset: 0; z-index: 30; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.touchui > * { pointer-events: auto; touch-action: none; }
+.tz-left { position: absolute; left: 0; top: 18%; bottom: 0; width: 42%; }
+.tz-right { position: absolute; right: 0; top: 0; bottom: 0; width: 58%; }
+.tstick { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.06); pointer-events: none !important; }
+.tstick i { position: absolute; left: 34px; top: 34px; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+.tb { pointer-events: auto; touch-action: none; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.45); background: rgba(15, 17, 21, 0.45); color: #fff; font: 600 11px/1 system-ui, sans-serif; letter-spacing: 0.04em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; }
+.tb.on { background: rgba(243, 244, 246, 0.85); color: #0b0c0e; }
+.tb small { font-size: 10px; opacity: 0.85; }
+.tb.tmenu { position: absolute; top: 64px; left: calc(50% - 70px); width: 40px; height: 40px; border-radius: 10px; font-size: 13px; }
+.tb.tscores { position: absolute; top: 64px; left: calc(50% + 30px); width: 40px; height: 40px; border-radius: 10px; font-size: 15px; }
+.tbtns { position: absolute; right: 14px; bottom: 16px; width: 240px; height: 230px; pointer-events: none !important; }
+.tbtns .tb { position: absolute; width: 54px; height: 54px; }
+.tbtns .fire { right: 8px; bottom: 26px; width: 92px; height: 92px; font-size: 14px; background: rgba(185, 28, 28, 0.55); border-color: #fca5a5; }
+.tbtns .aim { right: 108px; bottom: 6px; }
+.tbtns .jump { right: 112px; bottom: 72px; }
+.tbtns .crouch { right: 52px; bottom: 132px; font-size: 9px; }
+.tbtns .reload { right: 0; bottom: 140px; width: 44px; height: 44px; }
+.tbtns .swap { right: 170px; bottom: 24px; width: 46px; height: 46px; font-size: 16px; }
+.tbtns .nade { right: 172px; bottom: 86px; width: 46px; height: 46px; }
+.tpowers { position: absolute; right: 14px; bottom: 262px; display: flex; gap: 8px; pointer-events: none !important; }
+.tpowers .tb { width: 62px; height: 62px; border-radius: 14px; font-size: 10px; text-align: center; line-height: 1.15; }
+.tpowers .tb.ult { border-color: #fde68a; }
+.tpowers .tb.cd { opacity: 0.5; }
+.tstairs { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); display: flex; gap: 10px; pointer-events: none !important; }
+.tstairs .tb { width: auto; height: 44px; border-radius: 12px; padding: 0 16px; }
+@media (pointer: coarse) and (not (pointer: fine)) {
+  .hints, .keyhint { display: none; }
+}
+/* while playing by touch: drop keyboard hints and panels the buttons replace, shrink the rest */
+.gameview.touchmode .hint, .gameview.touchmode .powers, .gameview.touchmode .br .slots { display: none; }
+.gameview.touchmode .br { right: auto; left: 50%; bottom: 6px; transform: translateX(-50%) scale(0.72); transform-origin: bottom center; }
+.gameview.touchmode .panel.minimap { transform: scale(0.62); transform-origin: top left; }
+.gameview.touchmode .panel.health { transform: scale(0.8); transform-origin: bottom left; }
+/* short screens (phones held sideways): a compact menu */
+@media (max-height: 500px) {
+  .menu { padding: 62px 16px 16px; width: min(440px, 62vw); gap: 8px; }
+  .logo { font-size: 28px; }
+  .tabs button { padding: 5px 10px; font-size: 13px; }
+  .tabbody { padding: 10px 12px; gap: 7px; }
+  .mapcard { padding: 7px 9px; }
+  .herocard { padding: 6px 8px; }
+  .topleft .brand { display: none; }
+}
