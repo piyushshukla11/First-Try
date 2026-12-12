@@ -9,6 +9,8 @@ import { makeBody, stepBody } from './actors/body.js';
 import { WEAPONS, GRENADES } from './actors/weapons.js';
 
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
+// ...except with the sniper, whose slow shots would otherwise make sniper bots harmless
+const BOT_WEAPON_SCALE = { sniper: 0.75 };
 export const SPAWN_PROTECTION = 1.5; // seconds of immunity after (re)spawning
 export const CROUCH_DROP = 0.55; // how much lower eyes and head are when crouching
 // Hunt: one Hunter against everyone. The Hunter has more health, everyone always knows where they
@@ -355,7 +357,7 @@ export class GameSim {
     const w = WEAPONS[wid];
     const g = (k) => (Math.random() + Math.random() + Math.random() - 1.5) * k * 1.4;
     const aim = norm({ x: dx + g(err), y: dy + g(err) * 0.5, z: dz + g(err) });
-    const body = w.body * BOT_DAMAGE_SCALE;
+    const body = w.body * (BOT_WEAPON_SCALE[wid] ?? BOT_DAMAGE_SCALE);
     for (let p = 0; p < w.pellets; p++) {
       const s = w.pellets > 1 ? w.spread : 0;
       const dir = norm({ x: aim.x + g(s), y: aim.y + g(s) * 0.6, z: aim.z + g(s) });
@@ -669,6 +671,8 @@ export class GameSim {
           const a = this.actors[i];
           const b = this.actors[j];
           if (!a.alive || !b.alive || Math.abs(a.body.y - b.body.y) > 1.5) continue;
+          // two bots meeting on a narrow stair slip past each other (pushing would deadlock them)
+          if (a.brain && b.brain && (a.brain.onStairs() || b.brain.onStairs())) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);

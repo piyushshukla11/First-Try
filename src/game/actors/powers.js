@@ -26,7 +26,7 @@ export const POWERS = {
   shockwave: { name: 'Shockwave', duration: 0, cooldown: 12, range: 7, damage: 25, desc: 'Blast enemies in front of you back (25 damage).' },
   skyfall: { name: 'Skyfall', ult: true, duration: 0, radius: 6, damage: 75, desc: 'Leap high and slam down: up to 75 damage around where you land.' },
   // Mender: support
-  mend: { name: 'Mend', duration: 0, cooldown: 18, life: 6, radius: 5, heal: 20, desc: 'A healing field (20 HP/s for you and teammates) for 6 s.' },
+  mend: { name: 'Mend', duration: 0, cooldown: 18, life: 6, radius: 5, heal: 14, desc: 'A healing field (14 HP/s for you and teammates) for 6 s.' },
   haste: { name: 'Haste', duration: 0, cooldown: 14, effect: 4, radius: 9, desc: 'You and nearby teammates move 45% faster for 4 s.' },
   lifeline: { name: 'Lifeline', ult: true, duration: 0, effect: 3, desc: 'Every teammate is healed to full and fortified for 3 s.' },
 };

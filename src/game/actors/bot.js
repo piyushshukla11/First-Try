@@ -279,6 +279,22 @@ export class BotBrain {
     }
     a.moving = 0;
 
+    // breaking off a fight (after a Blink or into Phase): run straight away for a moment
+    if (now < (this.escapeUntil ?? 0)) {
+      a.crouch = false;
+      this.turnTo(this.escapeYaw, dt, 9);
+      const f = { x: -Math.sin(this.escapeYaw), z: -Math.cos(this.escapeYaw) };
+      const x0 = a.x;
+      const z0 = a.z;
+      this.move(f.x * RUN, f.z * RUN, dt);
+      if (Math.hypot(a.x - x0, a.z - z0) < RUN * dt * 0.2 || this.onStairs()) this.escapeUntil = 0; // ran into something
+      if (now >= this.escapeUntil) {
+        this.route = [];
+        this.step = null;
+      }
+      return;
+    }
+
     if (this.target && this.targetVisible && this.target.alive) {
       this.fight(dt, now);
       this.checkStuck(dt, true);
@@ -351,6 +367,24 @@ export class BotBrain {
       if (want && this.g.useAbility(a, u)) return;
     }
     if (hurt && this.tryAny(['mend', 'fortify', 'barrier', 'decoy', 'cloak'], now)) return;
+    // hurt: break off the fight. Phase and run through the nearest walls, or Blink away and run
+    if (hurt && this.target && !this.onStairs() && !this.step?.stair) {
+      const away = yawTo(a.x - this.target.x, a.z - this.target.z) + (Math.random() - 0.5) * 1.2;
+      const escape = (sec) => {
+        this.escapeYaw = away;
+        this.escapeUntil = now + sec;
+        this.route = [];
+        this.step = null;
+      };
+      if (a.powers.phase && this.g.useAbility(a, 'phase')) return escape(2.2);
+      if (a.powers.blink && ready(a, 'blink', now)) {
+        const keep = a.yaw;
+        a.yaw = away;
+        const ok = this.g.useAbility(a, 'blink');
+        a.yaw = ok ? away : keep;
+        if (ok) return escape(1.2);
+      }
+    }
     if (d < 6.5 && this.tryAny(['shockwave'], now)) return;
     if (d > 12 && w.pellets > 1 && this.tryAny(['leap', 'blink'], now)) return; // shotguns close in
     if (Math.random() < 0.25) this.tryAny(['decoy', 'haste', 'fortify', 'pulse'], now);
@@ -531,8 +565,13 @@ export class BotBrain {
         this.planRoute(L, p.x, p.z);
         return;
       }
-      // a stair walk that stalled: put the bot back on the floor it is on
       const L = this.level;
+      // shoved into a gap the route planner counts as blocked (beside furniture): step out of it
+      if (!this.onStairs() && !this.a.body.phase && !this.g.world.isFree(L, this.a.x, this.a.z)) {
+        const p = this.g.world.nearestFree(L, this.a.x, this.a.z, 2);
+        if (p && Math.hypot(p.x - this.a.x, p.z - this.a.z) < 1) Object.assign(this.a.body, { x: p.x, z: p.z });
+      }
+      // a stair walk that stalled: put the bot back on the floor it is on
       if (Math.abs(this.a.body.y - L * STOREY) > 0.05 && !this.onStairs()) {
         const p = this.g.world.nearestFree(L, this.a.x, this.a.z);
         Object.assign(this.a.body, { x: p.x, z: p.z, y: L * STOREY, vy: 0, grounded: true });

@@ -139,7 +139,7 @@ ok(HEROES.length === 6 && HEROES.every((h) => h.abilities.length === 2 && POWERS
   }
   sim.useAbility(you, 'mend');
   run(1);
-  ok(you.health > 55 && mate.health > 40 && e2.health === 40, 'Mend heals you and teammates in the field, not enemies');
+  ok(you.health > 50 && mate.health > 40 && e2.health === 40, 'Mend heals you and teammates in the field, not enemies');
   sim.useAbility(you, 'haste');
   ok(active(you, 'haste', sim.now) && active(mate, 'haste', sim.now) && !active(e2, 'haste', sim.now), 'Haste speeds up you and nearby teammates');
   mate.health = 10;

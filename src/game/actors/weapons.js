@@ -10,7 +10,7 @@ export const WEAPONS = {
   },
   smg: {
     name: 'SMG', key: '6', auto: true, interval: 0.065, mag: 32, reserve: 128, reload: 1.5,
-    body: 13, head: 30, pellets: 1, spread: 0.016, moveSpread: 0.026, aimSpread: 0.01,
+    body: 15, head: 34, pellets: 1, spread: 0.016, moveSpread: 0.026, aimSpread: 0.01,
     recoil: 0.011, range: 50, zoom: 60, sound: 'smg',
   },
   shotgun: {

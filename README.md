@@ -204,7 +204,7 @@ stairs · Click fire · right-click aim · R reload · 5–9 / wheel guns · 1�
 | Weapon | Mag / reserve | Fire | Damage body / head |
 |---|---|---|---|
 | Rifle | 30 / 90 | auto | 22 / 55 |
-| SMG | 32 / 128 | auto | 13 / 30 |
+| SMG | 32 / 128 | auto | 15 / 34 |
 | Shotgun | 6 / 24 | one per click | 9 × 11 / 16 |
 | Sniper | 5 / 20 | one per click, scope | 75 / 150 |
 | Pistol | 12 / 60 | one per click | 24 / 60 |
