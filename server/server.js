@@ -15,6 +15,7 @@ import { WEAPONS, maxShotDamage } from '../src/game/actors/weapons.js';
 
 const PORT = +(process.env.PORT || 8080);
 const MAX_PLAYERS = 6;
+const MATCH = { limit: 25, seconds: 600, intermission: 12 };
 const TICK = 1 / 30;
 const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -55,6 +56,7 @@ class Room {
     this.clients = new Map(); // ws -> actor
     this.events = [];
     this.tickN = 0;
+    this.match = { endsAt: this.sim.now + MATCH.seconds, over: false, restartAt: 0, winner: null, winnerId: null };
     this.timer = setInterval(() => this.tick(), TICK * 1000);
     console.log(`room "${code}" opened with ${this.sim.bots.length} bots`);
   }
@@ -131,13 +133,34 @@ class Room {
       const last = a.lastHit.get(target.id) ?? -99;
       if (sim.now - last < w.interval * 0.6) return;
       a.lastHit.set(target.id, sim.now);
+      if (this.match.over) return;
       sim.damage(target, a, Math.max(0, Math.min(maxShotDamage(m.w), +m.dmg || 0)), !!m.head, m.w);
     }
   }
 
   tick() {
     const sim = this.sim;
-    sim.update(TICK);
+    const mt = this.match;
+    if (!mt.over) {
+      sim.update(TICK);
+      const top = [...sim.actors].sort((x, y) => y.kills - x.kills)[0];
+      if (top && (top.kills >= MATCH.limit || sim.now >= mt.endsAt)) {
+        Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: top.name, winnerId: top.id });
+        console.log(`[${this.code}] match over, ${top.name} wins with ${top.kills}`);
+      }
+    } else {
+      sim.now += TICK;
+      if (sim.now >= mt.restartAt) {
+        // new match: reset scores, respawn everyone
+        for (const a of sim.actors) {
+          a.kills = 0;
+          a.deaths = 0;
+          sim.spawn(a);
+          if (a.remote) this.events.push({ k: 'respawn', id: a.id, ...this.spawnMsg(a) });
+        }
+        Object.assign(mt, { over: false, endsAt: sim.now + MATCH.seconds, winner: null, winnerId: null });
+      }
+    }
     for (const e of sim.drainEvents()) {
       if (e.type === 'shot' && !e.shooter.remote) this.events.push({ k: 'shot', by: e.shooter.id, o: e.from, e: e.to, w: e.weapon, q: e.quiet ? 1 : 0 });
       else if (e.type === 'damage') this.events.push({ k: 'dmg', to: e.target.id, from: e.attacker?.id ?? null, amt: Math.round(e.amount) });
@@ -170,7 +193,8 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size });
+    const m = { limit: MATCH.limit, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);
   }

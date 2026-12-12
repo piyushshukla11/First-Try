@@ -43,7 +43,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#c9d1da', 420, 2600);
+  scene.fog = new THREE.Fog('#b9c6d3', 520, 3200);
   const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 12000);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
@@ -72,6 +72,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(0, 15, 0);
   controls.enableDamping = true;
+  controls.autoRotateSpeed = 0.35;
   controls.maxDistance = 400;
   controls.minDistance = 8;
   controls.enabled = false;
@@ -562,7 +563,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       const L = levelOf(player);
       const f = world.floors[L];
       const cand = [];
-      for (const lb of f.labels) {
+      for (const lb of settings.labels || S.mode === 'explore' ? f.labels : []) {
         const d = Math.hypot(lb.x - player.x, lb.z - player.z);
         if (d < LABEL_RANGE) cand.push([d, lb]);
       }
@@ -664,7 +665,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
         S.hurtFrom = e.attacker ? yawTo(e.attacker.x - player.x, e.attacker.z - player.z) : null;
       } else if (e.type === 'kill') {
         S.feed.push({ t: performance.now(), killer: e.attacker?.name || '—', victim: e.target.name, head: e.head, weapon: e.weapon, you: e.attacker === player || e.target === player });
-        if (e.attacker === player) audio.sfx('kill');
+        if (e.attacker === player) {
+          audio.sfx('kill');
+          S.banner = { t: performance.now(), name: e.target.name, head: e.head };
+        }
         if (e.target === player) audio.sfx('death');
         if (S.feed.length > 6) S.feed.shift();
         if (e.target === player) S.killer = e.attacker?.name || null;
@@ -759,6 +763,16 @@ export function createGame({ container, overlay, minimap, onHud }) {
       online: net ? { room: S.room, players: S.netPlayers, status: S.netStatus } : null,
       board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive })) : [],
       bots: net ? sim.actors.filter((a) => a.proxy && !a.human).length : sim.bots.length,
+      banner: S.banner && tnow - S.banner.t < 1800 ? S.banner : null,
+      paused: !!S.paused,
+      labels: settings.labels,
+      match: (() => {
+        if (net) return S.netMatch || null;
+        const m = S.match;
+        if (!m) return null;
+        const lead = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
+        return { limit: m.limit, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
+      })(),
     });
   }
 
@@ -844,6 +858,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
   function applySnap(m) {
     const t = performance.now();
     S.netPlayers = m.n;
+    if (m.m) {
+      const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
+      S.netMatch = { limit: m.m.limit, left: m.m.left, over: m.m.over, winner: m.m.winner, youWon: m.m.winnerId === myId, restartIn: m.m.restartIn, lead: lead ? { name: lead[1], k: lead[11], you: lead[0] === myId } : null };
+    }
     const seen = new Set();
     for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch] of m.a) {
       if (id === myId) {
@@ -899,7 +917,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
         sim.events.push({ type: 'damage', target: player, attacker: src || null, amount: e.amt });
       } else if (e.k === 'kill') {
         S.feed.push({ t, killer: e.killer || '—', victim: e.victim, head: e.head, weapon: e.w, you: e.kid === myId || e.vid === myId });
-        if (e.kid === myId) audio.sfx('kill');
+        if (e.kid === myId) {
+          audio.sfx('kill');
+          S.banner = { t, name: e.victim, head: e.head };
+        }
         if (e.vid === myId) audio.sfx('death');
         if (S.feed.length > 6) S.feed.shift();
         if (e.vid === myId) S.killer = e.killer;
@@ -962,12 +983,50 @@ export function createGame({ container, overlay, minimap, onHud }) {
       handleEvents();
       return;
     }
-    if (S.view === 'fp' || !sim.battle) {
+    const frozen = S.paused || S.match?.over; // offline: the pause menu and the results screen stop time
+    if ((S.view === 'fp' || !sim.battle) && !frozen) {
       sim.update(dt);
       if (S.view === 'fp') updatePlayer(dt);
+      checkMatch();
     }
     updatePrompt();
     handleEvents();
+  }
+
+  // offline match: first to the kill limit, or the most kills when time runs out
+  function checkMatch() {
+    const m = S.match;
+    if (!m || m.over || !sim.battle) return;
+    const top = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
+    if (top.kills >= m.limit || sim.now >= m.endsAt) {
+      m.over = true;
+      m.winner = top.name;
+      m.youWon = top === player;
+      S.firing = false;
+      audio.sfx(m.youWon ? 'kill' : 'death');
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    }
+  }
+
+  function footsteps(dt) {
+    // your own steps (on the bob cycle) and nearby fighters' steps, quieter with distance
+    if (player.alive && player.moving > 0 && player.body.grounded) {
+      const ph = Math.floor(S.bob / Math.PI);
+      if (ph !== S.stepPh) {
+        S.stepPh = ph;
+        audio.step(0, player.moving > 4);
+      }
+    }
+    for (const a of sim.actors) {
+      if (a === player || !a.alive || !(a.moving > 0.5) || sim.isCloaked(a)) continue;
+      const d = Math.hypot(a.x - player.x, a.z - player.z);
+      if (d > 18 || Math.abs(a.body.y - player.body.y) > 2.5) continue;
+      a.stepT = (a.stepT || Math.random() * 0.4) - dt;
+      if (a.stepT <= 0) {
+        a.stepT = a.moving > 4 ? 0.3 : 0.45;
+        audio.step(d, a.moving > 4);
+      }
+    }
   }
   function frame() {
     raf = requestAnimationFrame(frame);
@@ -977,7 +1036,11 @@ export function createGame({ container, overlay, minimap, onHud }) {
     if (S.view === 'plan') return;
     logic(dt);
     updateCamera(dt);
-    if (S.view === 'overview') controls.update();
+    if (S.view === 'overview') {
+      controls.autoRotate = true;
+      controls.update();
+    }
+    if (S.view === 'fp') footsteps(dt);
     const L = S.view === 'fp' ? levelOf(player) : 0;
     const look = lookNow();
     real.update(L, look, player.x, player.body.y, player.z);
@@ -1011,6 +1074,14 @@ export function createGame({ container, overlay, minimap, onHud }) {
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     camera.aspect = w / h;
+    frameView();
+  }
+  // on the menu, shift the picture right so the tower sits beside the menu panel
+  function frameView() {
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (S.view === 'overview' && w > 900) camera.setViewOffset(w + 440, h, 0, 0, w, h);
+    else camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
   const ro = new ResizeObserver(resize);
@@ -1031,21 +1102,24 @@ export function createGame({ container, overlay, minimap, onHud }) {
       camera.rotation.set(0, 0, 0);
       camera.position.set(78, 62, 92);
       controls.target.set(0, 13, 0);
-      camera.updateProjectionMatrix();
+      frameView();
       controls.update();
     } else if (v === 'fp') {
       camera.fov = settings.fov;
-      camera.updateProjectionMatrix();
+      frameView();
       S.camY = player.body.y + EYE;
       if (prev === 'overview') canvas.focus();
     }
     emitHud();
   }
 
-  function setMode(m, botCount = S.botCount) {
+  function setMode(m, botCount = S.botCount, opts = {}) {
     leaveOnline();
     S.mode = m;
     S.botCount = botCount;
+    S.paused = false;
+    S.match = m === 'battle' ? { limit: opts.limit || 20, endsAt: sim.now + (opts.minutes || 8) * 60, over: false } : null;
+    for (const a of sim.actors) a.diedAt = null;
     for (const [a, fig] of figures) {
       if (!a.isPlayer) {
         scene.remove(fig.root);
@@ -1073,6 +1147,18 @@ export function createGame({ container, overlay, minimap, onHud }) {
     usePower,
     toggleLook: () => (S.xrayLook = !S.xrayLook),
     goOnline,
+    setPaused: (p) => {
+      S.paused = !!p && !net;
+      if (p) {
+        S.firing = false;
+        S.keys.clear();
+      }
+    },
+    restart: () => setMode(S.mode, S.botCount, { limit: S.match?.limit }),
+    leave: () => {
+      leaveOnline();
+      setMode('explore');
+    },
     settings: () => ({ ...settings }),
     setSettings: (patch) => ({ ...applySettings(patch) }),
     lock: () => canvas.requestPointerLock?.()?.catch?.(() => {}),

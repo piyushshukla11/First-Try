@@ -77,6 +77,20 @@ export function shot(weapon, dist = 0, floors = 0) {
   tone(at, s.dur * 0.8, s.thump * 2, s.thump * 0.5, vol * 0.8, 'sine', muffle);
 }
 
+// footstep: soft thump + scuff; dist in metres (0 = yours)
+export function step(dist = 0, run = false) {
+  if (!init() || ctx.state !== 'running') return;
+  const vol = (run ? 0.22 : 0.14) / (1 + dist / 4);
+  if (vol < 0.01) return;
+  const t = ctx.currentTime;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 900 / (1 + dist / 10);
+  f.connect(master);
+  noise(t, 0.07, 500 + Math.random() * 300, 1.2, vol, f);
+  tone(t, 0.06, 110, 60, vol * 0.8, 'sine', f);
+}
+
 export function sfx(kind) {
   if (!init() || ctx.state !== 'running') return;
   const t = ctx.currentTime;

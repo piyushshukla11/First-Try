@@ -240,9 +240,9 @@ export function buildRealScene(world, scene, renderer) {
   const sky = new Sky();
   sky.scale.setScalar(9000);
   const u = sky.material.uniforms;
-  u.turbidity.value = 4;
-  u.rayleigh.value = 1.4;
-  u.mieCoefficient.value = 0.004;
+  u.turbidity.value = 2.6;
+  u.rayleigh.value = 2.2;
+  u.mieCoefficient.value = 0.003;
   u.mieDirectionalG.value = 0.82;
   if (u.cloudCoverage) u.cloudCoverage.value = 0.35;
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 24), THREE.MathUtils.degToRad(215));

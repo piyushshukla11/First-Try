@@ -1,14 +1,40 @@
 # Phaseline — Halden Tower
 
-A first-person arena inside a fully walkable multi-storey building (React + Three.js).
+A first-person arena shooter inside a fully walkable nine-level glass tower (React + Three.js).
 Fighters have powers: see through walls, phase through them, blink past barriers, turn invisible.
+Play against bots or online with up to 6 friends.
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm test         # layout + headless battle checks
-npm run build
+npm run build && PORT=8090 npm start   # game + online play on http://localhost:8090
+npm run dev                             # dev server (online play needs `npm start` running on 8080)
+npm test                                # layout + headless battle checks
 ```
+
+## Look and feel
+
+- Realistic rendering: procedural textures (wood, carpet, terrazzo, tiles, concrete, plaster, fabric,
+  brushed metal) mapped at real-world scale, suspended ceilings with glowing light panels, skirting and
+  door frames, concrete fire stairs with EXIT signs, a glass curtain wall, sky with sun, plaza and city.
+- Lighting: sun with shadows, room-environment reflections, ACES tone mapping, bloom, ambient occlusion.
+  Settings → Graphics: **Low** (fast, no shadows), **Medium**, **High** (AO + sharper shadows).
+- Furniture is modelled (beds, sofas, desks with monitors, kitchens, bathrooms, server racks...) and
+  each model fits the footprint the collision system uses.
+- Fighters are articulated soldiers in their own colour with walk/run cycles, aim pose, hit flinch and
+  a death fall; everyone visibly holds their current weapon.
+- First-person arms and guns are drawn in a separate pass (never clip into walls), with sway, bob,
+  recoil, reload and switch animations, red-dot aiming and a sniper scope.
+- Muzzle flashes light the room; bullets leave holes on the surface they hit, with sparks.
+- Procedural sound: per-weapon gunshots (distance and floor muffling), footsteps, reload, hits.
+
+## Menus and matches
+
+- Main menu over an orbiting view of the tower: Play (bots, kills to win), Online, Explore, How to play, Settings.
+- **Esc** opens the pause menu (offline matches freeze): resume, settings, floor plan, main menu.
+- Offline battle: first to 10/20/30 kills or the most kills after 8 minutes, then a results screen.
+- Online: first to 25 kills or 10 minutes; results for 12 s, then a new match starts automatically.
+- Settings (saved in the browser): graphics quality, field of view, mouse sensitivity, volume,
+  invert Y, room labels.
 
 ## The building
 
