@@ -5,6 +5,8 @@ import { HEROES, heroById, botCharacter } from './game/actors/characters.js';
 import { WEAPONS, PRIMARIES, GRENADES } from './game/actors/weapons.js';
 import { MAPS, MAP_IDS, MODES, TEAMS, isTeamMode } from './game/maps.js';
 import { roomInfo } from './game/net.js';
+import { loadProfile, levelOf, resetProfile, XP } from './game/profile.js';
+import { ACTIONS, bindingsFor, keyName, rebind, PAD_HELP } from './game/controls.js';
 
 const Key = ({ k }) => <kbd>{k}</kbd>;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -76,6 +78,90 @@ function LoadoutPicker({ value, onChange }) {
 }
 
 const weaponName = (id) => WEAPONS[id]?.name || GRENADES[id]?.name || POWERS[id]?.name || id || '—';
+
+function LevelBadge() {
+  const lv = levelOf(loadProfile().xp);
+  return (
+    <span className="lvbadge" title={`${lv.into}/${lv.need} XP to the next level`}>
+      LV {lv.level} <span>{lv.rank}</span>
+    </span>
+  );
+}
+
+function ProfileTab() {
+  const [p, setP] = useState(loadProfile);
+  const lv = levelOf(p.xp);
+  const kd = p.deaths ? (p.kills / p.deaths).toFixed(2) : p.kills.toFixed(2);
+  const hours = Math.floor(p.seconds / 3600);
+  const mins = Math.floor((p.seconds % 3600) / 60);
+  return (
+    <>
+      <div className="profile-head">
+        <div className="lvbig">{lv.level}</div>
+        <div>
+          <b>{lv.rank}</b>
+          <div className="muted small">
+            {lv.into} / {lv.need} XP to level {lv.level + 1}
+          </div>
+          <div className="xpbar">
+            <i style={{ width: `${(lv.into / lv.need) * 100}%` }} />
+          </div>
+        </div>
+      </div>
+      <div className="statgrid">
+        {[
+          ['Matches', p.matches],
+          ['Wins', p.wins],
+          ['Kills', p.kills],
+          ['Deaths', p.deaths],
+          ['K/D', kd],
+          ['Headshots', p.headshots],
+          ['Flag captures', p.flags],
+          ['Points taken', p.points],
+          ['Best streak', p.bestStreak],
+          ['Time played', `${hours}h ${mins}m`],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <span className="muted small">{k}</span>
+            <b className="mono">{v}</b>
+          </div>
+        ))}
+      </div>
+      <div className="mini-head mono">CHARACTERS</div>
+      <table className="herostats">
+        <tbody>
+          {HEROES.map((h) => {
+            const r = p.heroes[h.id] || { matches: 0, kills: 0, deaths: 0, wins: 0 };
+            return (
+              <tr key={h.id}>
+                <td>
+                  <i style={{ background: h.color }} /> {h.name}
+                </td>
+                <td className="mono muted">{r.matches} games</td>
+                <td className="mono">{r.kills} K</td>
+                <td className="mono muted">{r.deaths} D</td>
+                <td className="mono muted">{r.wins} W</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="muted small">
+        XP: {XP.kill} a kill (+{XP.head} headshot), {XP.flag} a flag capture, {XP.point} a point, {XP.match} a finished match, {XP.win} a win. Saved in this browser.
+      </div>
+      <button
+        onClick={() => {
+          if (confirm('Reset your level and stats?')) {
+            resetProfile();
+            setP(loadProfile());
+          }
+        }}
+      >
+        Reset stats
+      </button>
+    </>
+  );
+}
 
 function MapPicker({ value, onChange }) {
   return (
@@ -179,8 +265,114 @@ function Settings({ eng, onClose }) {
             <input type="checkbox" checked={s.stats} onChange={(e) => set({ stats: e.target.checked })} /> Show frame rate and ping (F3)
           </label>
         </div>
+        <CrosshairEditor value={s.crosshair} onChange={(c) => set({ crosshair: c })} />
+        <KeyBinds keys={s.keys || {}} onChange={(k) => set({ keys: k })} />
+        <label>Controller</label>
+        <div className="padhelp small">
+          {PAD_HELP.map(([b, what]) => (
+            <span key={b}>
+              <b>{b}</b> <span className="muted">{what}</span>
+            </span>
+          ))}
+        </div>
+        <p className="muted small">Plug in a controller (Xbox or PlayStation layout) and move a stick: it takes over right away.</p>
       </div>
     </div>
+  );
+}
+
+const XH_DEFAULT = { style: 'cross', color: '#ffffff', size: 9, gap: 4, thick: 2 };
+// the crosshair, drawn from the settings (also used as the editor's preview)
+function Crosshair({ cfg, className = '' }) {
+  const c = { ...XH_DEFAULT, ...(cfg || {}) };
+  const span = 2 * (c.size + c.gap) + c.thick;
+  const mid = (span - c.thick) / 2;
+  const bar = { position: 'absolute', background: c.color };
+  const parts = [];
+  if (c.style === 'cross' || c.style === 'crossdot') {
+    parts.push({ ...bar, left: mid, top: 0, width: c.thick, height: c.size });
+    parts.push({ ...bar, left: mid, bottom: 0, width: c.thick, height: c.size });
+    parts.push({ ...bar, top: mid, left: 0, width: c.size, height: c.thick });
+    parts.push({ ...bar, top: mid, right: 0, width: c.size, height: c.thick });
+  }
+  if (c.style === 'dot' || c.style === 'crossdot') parts.push({ ...bar, left: mid - c.thick * 0.5, top: mid - c.thick * 0.5, width: c.thick * 2, height: c.thick * 2, borderRadius: '50%' });
+  if (c.style === 'circle') parts.push({ position: 'absolute', left: c.gap, top: c.gap, width: span - 2 * c.gap, height: span - 2 * c.gap, border: `${c.thick}px solid ${c.color}`, borderRadius: '50%', boxSizing: 'border-box', background: 'transparent' });
+  return (
+    <div className={`crosshair custom ${className}`} style={{ width: span, height: span }}>
+      {parts.map((st, i) => (
+        <i key={i} style={st} />
+      ))}
+    </div>
+  );
+}
+
+function CrosshairEditor({ value, onChange }) {
+  const c = { ...XH_DEFAULT, ...(value || {}) };
+  const set = (patch) => onChange({ ...c, ...patch });
+  return (
+    <>
+      <label>Crosshair</label>
+      <div className="xh-edit">
+        <div className="xh-preview">
+          <Crosshair cfg={c} />
+        </div>
+        <div className="xh-controls">
+          <div className="seg">
+            {[['cross', 'Cross'], ['crossdot', 'Cross + dot'], ['dot', 'Dot'], ['circle', 'Circle']].map(([id, l]) => (
+              <button key={id} className={c.style === id ? 'on' : ''} onClick={() => set({ style: id })}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <div className="swatches">
+            {['#ffffff', '#4ade80', '#22d3ee', '#facc15', '#f472b6', '#f87171'].map((col) => (
+              <button key={col} className={c.color === col ? 'on' : ''} style={{ background: col }} onClick={() => set({ color: col })} aria-label={col} />
+            ))}
+          </div>
+          {[['size', 'Length', 2, 20], ['gap', 'Gap', 0, 14], ['thick', 'Thickness', 1, 5]].map(([k, l, lo, hi]) => (
+            <label key={k} className="xh-range small">
+              {l} <input type="range" min={lo} max={hi} value={c[k]} onChange={(e) => set({ [k]: +e.target.value })} />
+            </label>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function KeyBinds({ keys, onChange }) {
+  const [waiting, setWaiting] = useState(null);
+  useEffect(() => {
+    if (!waiting) return;
+    const onKey = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== 'Escape') onChange(rebind(keys, waiting, e.code));
+      setWaiting(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [waiting, keys]);
+  const binds = bindingsFor(keys);
+  return (
+    <>
+      <label>
+        Keys <span className="muted small">· click one, then press the new key (Esc cancels)</span>
+      </label>
+      <div className="keybinds">
+        {ACTIONS.map((a) => (
+          <div key={a.id} className="kb-row">
+            <span className="small">{a.label}</span>
+            <button className={waiting === a.id ? 'on' : ''} onClick={() => setWaiting(a.id)}>
+              {waiting === a.id ? 'Press a key…' : [...new Set(binds[a.id].map(keyName))].join(' / ')}
+            </button>
+          </div>
+        ))}
+      </div>
+      <button className="resetkeys" onClick={() => onChange({})}>
+        Reset keys to default
+      </button>
+    </>
   );
 }
 
@@ -429,17 +621,13 @@ export default function GameView({ view, setView, onReady }) {
             </div>
           )}
           {h.ads && <div className="reddot" />}
-          <div className={`crosshair ${h.hit ? 'hit' : ''} ${h.hit && h.headHit ? 'head' : ''} ${h.scoped || h.ads ? 'hidden' : ''}`}>
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
+          <Crosshair cfg={h.crosshair} className={`${h.hit ? 'hit' : ''} ${h.hit && h.headHit ? 'head' : ''} ${h.scoped || h.ads ? 'hidden' : ''}`} />
           {h.banner && (
             <div className="banner">
               <span className="muted small">ELIMINATED</span>
               <b>{h.banner.name}</b>
               {h.banner.head && <span className="head">HEADSHOT</span>}
+              {h.tally?.streak >= 3 && <span className="streak">{h.tally.streak} IN A ROW</span>}
             </div>
           )}
 
@@ -734,6 +922,19 @@ export default function GameView({ view, setView, onReady }) {
                   </tbody>
                 </table>
                 )}
+                {h.result && (
+                  <div className="xpgain">
+                    <div className="row">
+                      <b>+{h.result.gained} XP</b>
+                      <span className="muted small">
+                        {h.result.after.level > h.result.before.level ? `Level up! ${h.result.before.level} → ${h.result.after.level} · ${h.result.after.rank}` : `Level ${h.result.after.level} · ${h.result.after.rank}`}
+                      </span>
+                    </div>
+                    <div className="xpbar">
+                      <i style={{ width: `${(h.result.after.into / h.result.after.need) * 100}%` }} />
+                    </div>
+                  </div>
+                )}
                 {online ? (
                   <>
                     {online.vote && (
@@ -863,6 +1064,7 @@ export default function GameView({ view, setView, onReady }) {
         <div className="menu">
           <div className="logo">
             PHASE<span>LINE</span>
+            <LevelBadge />
           </div>
           <div className="tagline">{mapId === 'city' ? 'Fight across a city district and its rooftops.' : 'Fight through a nine-storey tower.'} See through walls. Walk through them.</div>
           {inMatch && h.alive !== undefined && (
@@ -875,6 +1077,7 @@ export default function GameView({ view, setView, onReady }) {
               ['play', 'Play'],
               ['online', 'Online'],
               ['explore', 'Explore'],
+              ['profile', 'Profile'],
               ['help', 'How to play'],
             ].map(([id, label]) => (
               <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
@@ -1021,6 +1224,7 @@ export default function GameView({ view, setView, onReady }) {
                 </button>
               </>
             )}
+            {tab === 'profile' && <ProfileTab />}
             {tab === 'help' && (
               <>
                 <Controls />

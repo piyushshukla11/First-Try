@@ -127,6 +127,21 @@ Bots play the same characters and use their abilities. Online, the server applie
 healing, walls) and relays them so every player sees the same walls, decoys and fields.
 `tests/abilities.test.mjs` checks each ability does what it says.
 
+## Profile, settings and controllers
+
+- **Profile** (menu tab): level and rank, XP bar, matches, wins, kills, deaths, K/D, headshots, flag
+  captures, points taken, best streak, time played, and a record per character. XP: 100 a kill (+25
+  headshot), 300 a flag capture, 150 a point you helped take, 200 for finishing a match, 500 for a win.
+  The results screen shows the XP you earned and level-ups. Kill streaks of 3+ are called out. Saved in
+  the browser (`src/game/profile.js`).
+- **Crosshair editor** (Settings): cross, cross + dot, dot or circle; colour, length, gap, thickness, with a
+  live preview.
+- **Rebindable keys** (Settings): click an action, press the new key; taking a key from another action
+  unbinds it there; reset to defaults (`src/game/controls.js`).
+- **Controllers**: any standard gamepad (Xbox / PlayStation layout) takes over as soon as you touch it:
+  sticks move and look (push fully to run), RT/LT fire/aim, A jump, B crouch, X reload, Y switch gun,
+  LB/RB abilities, D-pad up ultimate, down grenade, left/right stairs, Start pause.
+
 ## Feel and connection
 
 - **Crouch** (hold C or left Ctrl): a smaller target, tighter aim, quieter steps, slower. Cars, barriers
