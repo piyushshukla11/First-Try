@@ -61,6 +61,7 @@ function TeamBoard({ rows, limit, ts }) {
                     <td>{r.name}</td>
                     <td className="mono">{r.k}</td>
                     <td className="mono muted">{r.d}</td>
+                    <td className="mono muted ping">{r.ping != null ? `${r.ping} ms` : ''}</td>
                   </tr>
                 ))}
             </tbody>
@@ -111,6 +112,12 @@ function Settings({ eng, onClose }) {
           <label className="check">
             <input type="checkbox" checked={s.labels} onChange={(e) => set({ labels: e.target.checked })} /> Room labels in battle
           </label>
+          <label className="check">
+            <input type="checkbox" checked={s.autoQuality} onChange={(e) => set({ autoQuality: e.target.checked })} /> Lower graphics automatically when the game runs slow
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={s.stats} onChange={(e) => set({ stats: e.target.checked })} /> Show frame rate and ping (F3)
+          </label>
         </div>
       </div>
     </div>
@@ -124,7 +131,7 @@ function Controls() {
         <Key k="W" />
         <Key k="A" />
         <Key k="S" />
-        <Key k="D" /> move · <Key k="Shift" /> run · <Key k="Space" /> jump
+        <Key k="D" /> move · <Key k="Shift" /> run · <Key k="C" /> crouch · <Key k="Space" /> jump
       </div>
       <div>
         <Key k="Click" /> fire · <Key k="RMB" /> aim · <Key k="R" /> reload
@@ -139,7 +146,7 @@ function Controls() {
         <Key k="E" />/<Key k="Q" /> up/down at the lift or a stair (or walk the steps)
       </div>
       <div>
-        <Key k="Tab" /> scores · <Key k="Esc" /> menu
+        <Key k="Tab" /> scores · <Key k="Esc" /> menu · <Key k="F3" /> frame rate
       </div>
     </div>
   );
@@ -354,6 +361,13 @@ export default function GameView({ view, setView, onReady }) {
             </div>
           </div>
 
+          {h.stats && (
+            <div className="panel stats mono">
+              {h.stats.fps} FPS{h.stats.ping != null ? ` · ${h.stats.ping} ms` : ''} · {h.stats.calls} calls · {h.stats.quality}
+            </div>
+          )}
+          {h.notice && <div className="panel notice2">{h.notice}</div>}
+
           {/* top-centre: match status */}
           {battle && h.match && h.match.ts && (
             <div className="panel matchbar teambar">
@@ -398,7 +412,7 @@ export default function GameView({ view, setView, onReady }) {
           <div className="topright">
             {online && (
               <div className={`panel netchip ${online.status === 'online' ? '' : 'warn'}`}>
-                <span className="dot" /> {online.status === 'online' ? `ONLINE · ${online.room} · ${online.players}/6` : online.status.toUpperCase()}
+                <span className="dot" /> {online.status === 'online' ? `ONLINE · ${online.room} · ${online.players}/6${online.ping != null ? ` · ${online.ping} ms` : ''}` : online.status === 'reconnecting' ? 'CONNECTION LOST · RECONNECTING…' : online.status.toUpperCase()}
               </div>
             )}
             {battle &&
@@ -520,6 +534,7 @@ export default function GameView({ view, setView, onReady }) {
                       <td>{r.name}</td>
                       <td className="mono">{r.k}</td>
                       <td className="mono muted">{r.d}</td>
+                      <td className="mono muted ping">{r.ping != null ? `${r.ping} ms` : ''}</td>
                     </tr>
                   ))}
                 </tbody>

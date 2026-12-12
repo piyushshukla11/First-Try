@@ -9,7 +9,7 @@ turn invisible. Play free-for-all or team deathmatch, against bots or online wit
 npm install
 npm run build && PORT=8090 npm start   # game + online play on http://localhost:8090
 npm run dev                             # dev server (online play needs `npm start` running on 8080)
-npm test                                # tower layout, city layout, headless battles on every map and mode
+npm test                                # layouts, headless battles on every map and mode, online server
 ```
 
 ## Deploy (free, so friends can play from anywhere)
@@ -86,6 +86,17 @@ visit after that takes about a minute to wake up.
 - Spawns: in the city, Red starts in the west half and Blue in the east; in the tower, Red in the west
   wing and Blue in the east wing (any floor). Spawns avoid enemies.
 - HUD: team scores and the clock at the top, a two-column team scoreboard on Tab, team-coloured kill feed.
+
+## Feel and connection
+
+- **Crouch** (hold C or left Ctrl): a smaller target, tighter aim, quieter steps, slower. Cars, barriers
+  and sandbags now hide your whole body. Bots crouch when they hold a position at range.
+- **Directional sound**: gunshots and footsteps are panned in 3D (HRTF), so you can hear where they are.
+- **F3** shows frame rate, ping and draw calls. If the frame rate stays under 40 for 5 seconds, graphics
+  drop a level automatically (turn this off in Settings).
+- Online: ping on the scoreboard; if your connection drops the game reconnects by itself and you keep
+  your score and team; empty rooms are kept for a minute; the server drops dead connections and ignores
+  impossible moves.
 
 ## Modes
 

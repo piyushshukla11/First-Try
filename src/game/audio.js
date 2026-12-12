@@ -27,6 +27,45 @@ export function setVolume(v) {
   if (init()) master.gain.value = v;
 }
 
+// The listener is the player's head: sounds with a position are panned in 3D (HRTF), so you can hear
+// which side a shot or a footstep came from. Distance loudness stays our own (rolloff 0 here).
+export function setListener(x, y, z, fx, fy, fz) {
+  if (!ctx || ctx.state !== 'running') return;
+  const L = ctx.listener;
+  if (L.positionX) {
+    const t = ctx.currentTime;
+    L.positionX.setValueAtTime(x, t);
+    L.positionY.setValueAtTime(y, t);
+    L.positionZ.setValueAtTime(z, t);
+    L.forwardX.setValueAtTime(fx, t);
+    L.forwardY.setValueAtTime(fy, t);
+    L.forwardZ.setValueAtTime(fz, t);
+    L.upX.setValueAtTime(0, t);
+    L.upY.setValueAtTime(1, t);
+    L.upZ.setValueAtTime(0, t);
+  } else {
+    L.setPosition(x, y, z);
+    L.setOrientation(fx, fy, fz, 0, 1, 0);
+  }
+}
+
+// output for a sound: straight to the mix, or through a panner placed at pos
+function out(pos) {
+  if (!pos) return master;
+  const p = ctx.createPanner();
+  p.panningModel = 'HRTF';
+  p.distanceModel = 'inverse';
+  p.refDistance = 1;
+  p.rolloffFactor = 0;
+  if (p.positionX) {
+    p.positionX.value = pos.x;
+    p.positionY.value = pos.y;
+    p.positionZ.value = pos.z;
+  } else p.setPosition(pos.x, pos.y, pos.z);
+  p.connect(master);
+  return p;
+}
+
 const SHOTS = {
   rifle: { dur: 0.16, freq: 2600, q: 0.8, thump: 110, vol: 0.9 },
   smg: { dur: 0.09, freq: 3400, q: 1, thump: 150, vol: 0.65 },
@@ -63,7 +102,7 @@ function tone(at, dur, f0, f1, vol, type = 'sine', dest = master) {
 }
 
 // dist in metres, floors = storeys between listener and source
-export function shot(weapon, dist = 0, floors = 0) {
+export function shot(weapon, dist = 0, floors = 0, pos = null) {
   if (!init() || ctx.state !== 'running') return;
   const s = SHOTS[weapon] || SHOTS.rifle;
   const vol = s.vol / (1 + dist / 9) / (1 + floors * 2.5);
@@ -72,21 +111,21 @@ export function shot(weapon, dist = 0, floors = 0) {
   const muffle = ctx.createBiquadFilter();
   muffle.type = 'lowpass';
   muffle.frequency.value = Math.max(500, 9000 / (1 + dist / 12) / (1 + floors * 3));
-  muffle.connect(master);
+  muffle.connect(out(pos));
   noise(at, s.dur, s.freq, s.q, vol, muffle);
   tone(at, s.dur * 0.8, s.thump * 2, s.thump * 0.5, vol * 0.8, 'sine', muffle);
 }
 
 // footstep: soft thump + scuff; dist in metres (0 = yours)
-export function step(dist = 0, run = false) {
+export function step(dist = 0, run = false, pos = null, soft = false) {
   if (!init() || ctx.state !== 'running') return;
-  const vol = (run ? 0.22 : 0.14) / (1 + dist / 4);
+  const vol = ((run ? 0.22 : 0.14) * (soft ? 0.4 : 1)) / (1 + dist / 4);
   if (vol < 0.01) return;
   const t = ctx.currentTime;
   const f = ctx.createBiquadFilter();
   f.type = 'lowpass';
   f.frequency.value = 900 / (1 + dist / 10);
-  f.connect(master);
+  f.connect(out(pos));
   noise(t, 0.07, 500 + Math.random() * 300, 1.2, vol, f);
   tone(t, 0.06, 110, 60, vol * 0.8, 'sine', f);
 }

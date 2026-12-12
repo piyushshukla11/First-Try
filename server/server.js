@@ -11,6 +11,7 @@ import { GameSim } from '../src/game/sim.js';
 import { Actor } from '../src/game/actors/actor.js';
 import { PLAYER_CHARACTER } from '../src/game/actors/characters.js';
 import { WEAPONS, maxShotDamage } from '../src/game/actors/weapons.js';
+import { STOREY } from '../src/game/constants.js';
 
 const PORT = +(process.env.PORT || 8080);
 const MAX_PLAYERS = 6;
@@ -68,6 +69,8 @@ class Room {
     this.sim = new GameSim(world, nav, { localPlayer: false });
     this.sim.setBattle(true, Math.max(0, Math.min(8, bots | 0)), { mode: this.mode });
     this.clients = new Map(); // ws -> actor
+    this.recent = new Map(); // name -> score of players who dropped, for reconnects
+    this.matchNo = 1;
     this.events = [];
     this.tickN = 0;
     this.match = { endsAt: this.sim.now + MATCH.seconds, over: false, restartAt: 0, winner: null, winnerId: null };
@@ -76,6 +79,14 @@ class Room {
   }
 
   join(ws, name) {
+    // the same name coming back while its old connection has gone quiet: a reconnect, replace it
+    const want = (String(name || 'Player').replace(/[^\w .-]/g, '').trim() || 'Player').slice(0, 16);
+    for (const [oldWs, old] of this.clients) {
+      if (old.name === want && (oldWs.readyState !== 1 || this.sim.now - (old.lastStateAt ?? -99) > 6)) {
+        this.leave(oldWs);
+        oldWs.terminate();
+      }
+    }
     if (this.clients.size >= MAX_PLAYERS) {
       ws.send(JSON.stringify({ t: 'full', max: MAX_PLAYERS }));
       ws.close();
@@ -90,6 +101,15 @@ class Room {
     a.remote = true;
     a.ws = ws;
     if (this.mode === 'tdm') a.team = this.sim.smallerTeam();
+    // back after a dropped connection: keep score and team
+    const back = this.recent.get(nm);
+    if (back && Date.now() - back.at < 120000 && back.match === this.matchNo) {
+      a.kills = back.kills;
+      a.deaths = back.deaths;
+      if (this.mode === 'tdm' && back.team != null) a.team = back.team;
+    }
+    this.recent.delete(nm);
+    clearTimeout(this.closeTimer);
     this.sim.addRemote(a);
     this.sim.spawn(a);
     this.clients.set(ws, a);
@@ -104,12 +124,17 @@ class Room {
     if (!a) return;
     this.clients.delete(ws);
     this.sim.removeRemote(a);
+    this.recent.set(a.name, { kills: a.kills, deaths: a.deaths, team: a.team, at: Date.now(), match: this.matchNo });
     this.events.push({ k: 'leave', name: a.name });
     console.log(`[${this.code}] ${a.name} left (${this.clients.size}/${MAX_PLAYERS})`);
     if (!this.clients.size) {
-      clearInterval(this.timer);
-      rooms.delete(this.code);
-      console.log(`room "${this.code}" closed`);
+      // keep the room (and its match) for a minute so a dropped player can come back
+      this.closeTimer = setTimeout(() => {
+        if (this.clients.size) return;
+        clearInterval(this.timer);
+        rooms.delete(this.code);
+        console.log(`room "${this.code}" closed`);
+      }, 60000);
     }
   }
 
@@ -122,6 +147,20 @@ class Room {
     if (m.t === 's') {
       if (!a.alive) return;
       if (![m.x, m.y, m.z, m.yaw].every(Number.isFinite)) return;
+      // sanity: stay on the map, and no faster than running (plus one blink) since the last update
+      const w = this.world;
+      if (Math.abs(m.x) > w.hx + 1 || Math.abs(m.z) > w.hz + 1 || m.y < -1 || m.y > (w.roof + 2) * STOREY) return;
+      const dt = Math.max(0.05, sim.now - (a.lastStateAt ?? sim.now));
+      const fresh = sim.now - (a.spawnedAt ?? -99) < 1;
+      if (!fresh && a.lastStateAt != null && Math.hypot(m.x - a.x, m.z - a.z) > 9 * dt + 9) {
+        a.rejected = (a.rejected || 0) + 1;
+        if (a.rejected % 20 === 1) console.log(`[${this.code}] ${a.name}: rejected a move of ${Math.hypot(m.x - a.x, m.z - a.z).toFixed(1)} m`);
+        if (a.rejected < 15) return; // a few in a row means the server is out of date, not a cheat: accept
+      }
+      a.rejected = 0;
+      a.lastStateAt = sim.now;
+      a.crouch = !!m.cr;
+      a.ping = Math.max(0, Math.min(9999, m.pg | 0));
       Object.assign(a.body, { x: m.x, y: m.y, z: m.z });
       a.yaw = m.yaw;
       a.pitch = m.pitch || 0;
@@ -177,6 +216,7 @@ class Room {
       if (sim.now >= mt.restartAt) {
         // new match: reset scores, respawn everyone
         sim.teamScore = [0, 0];
+        this.matchNo++;
         for (const a of sim.actors) {
           a.kills = 0;
           a.deaths = 0;
@@ -211,6 +251,8 @@ class Room {
       o.weapon || o.char.weapon || 'rifle',
       r2(o.pitch || 0),
       o.team ?? -1,
+      o.crouch ? 1 : 0,
+      o.remote ? o.ping ?? 0 : null,
     ]);
     for (const e of this.events) {
       if (e.k === 'shot') {
@@ -228,7 +270,21 @@ class Room {
 
 // ---------------------------------------------------------------- sockets
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
+// drop connections that stopped answering (lost Wi-Fi, closed laptop) so their slot frees up
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.alive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.alive = false;
+    ws.ping();
+  }
+}, 10000);
+
 wss.on('connection', (ws) => {
+  ws.alive = true;
+  ws.on('pong', () => (ws.alive = true));
   let room = null;
   let me = null;
   ws.on('message', (data) => {
@@ -247,6 +303,10 @@ wss.on('connection', (ws) => {
       }
       me = room.join(ws, m.name);
       if (!me) room = rooms.get(code) && room.clients.size ? room : null;
+      return;
+    }
+    if (m.t === 'ping') {
+      if (Number.isFinite(m.c)) ws.send(JSON.stringify({ t: 'pong', c: m.c }));
       return;
     }
     if (room && me) room.onMessage(me, m);

@@ -268,6 +268,7 @@ export class BotBrain {
       this.checkStuck(dt, true);
       return;
     }
+    a.crouch = false;
     if (!this.step && !this.route.length && this.onStairs()) this.route = this.stairEscape();
     if (!this.step && !this.route.length) {
       if (this.lastSeen && now - this.lastSeenAt < 7) {
@@ -339,8 +340,14 @@ export class BotBrain {
     let along = 0;
     if (d > far) along = 1;
     else if (d < near) along = -0.8;
-    const vx = fx * along * RUN * 0.8 + -fz * this.strafeDir * STRAFE;
-    const vz = fz * along * RUN * 0.8 + fx * this.strafeDir * STRAFE;
+    // at range, rifles and snipers sometimes crouch and hold still while they shoot
+    if (now >= (this.crouchUntil || 0)) {
+      a.crouch = false;
+      if (w.pellets === 1 && d > near + 3 && Math.random() < dt * 0.5) this.crouchUntil = now + 1.2 + Math.random() * 1.8;
+    } else a.crouch = true;
+    const mv = a.crouch ? 0 : 1;
+    const vx = (fx * along * RUN * 0.8 + -fz * this.strafeDir * STRAFE) * mv;
+    const vz = (fz * along * RUN * 0.8 + fx * this.strafeDir * STRAFE) * mv;
     const bx = a.x;
     const bz = a.z;
     this.move(vx, vz, dt);

@@ -14,6 +14,7 @@ export function stepBody(world, b, vx, vz, dt) {
   b.z += vz * dt;
   if (!b.phase) world.doorNudge(b, vx, vz, dt);
   world.collide(b, RADIUS, b.phase);
+  const y0 = b.y;
   const g = world.ground(b.x, b.z, b.y);
   if (b.grounded && b.vy <= 0 && g >= b.y - 0.55) {
     b.y = g;
@@ -29,6 +30,8 @@ export function stepBody(world, b, vx, vz, dt) {
       b.grounded = true;
     }
   }
+  // stepping down a stair can bring walls that end at the old height into play: check again
+  if (Math.abs(b.y - y0) > 0.01) world.collide(b, RADIUS, b.phase);
 }
 
 export function jump(b) {

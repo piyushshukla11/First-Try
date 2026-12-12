@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/server.js",
-    "test": "node tests/layout.test.mjs && node tests/city.test.mjs && node tests/sim.test.mjs"
+    "test": "node tests/layout.test.mjs && node tests/city.test.mjs && node tests/sim.test.mjs && node tests/server.test.mjs"
   },
   "dependencies": {
     "react": "^19.2.0",

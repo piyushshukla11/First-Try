@@ -9,6 +9,7 @@ import { WEAPONS } from './actors/weapons.js';
 
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
 export const SPAWN_PROTECTION = 1.5; // seconds of immunity after (re)spawning
+export const CROUCH_DROP = 0.55; // how much lower eyes and head are when crouching
 
 export class GameSim {
   // localPlayer: false on the server, where every human is a remote actor.
@@ -100,6 +101,7 @@ export class GameSim {
     a.alive = true;
     a.spawnedAt = this.now;
     a.riding = null;
+    a.crouch = false;
     a.revealUntil = 0;
     for (const id of Object.keys(a.powers)) a.powers[id].until = 0;
     a.brain?.reset();
@@ -111,13 +113,13 @@ export class GameSim {
   }
 
   eye(a) {
-    return { x: a.x, y: a.body.y + (a.isPlayer ? EYE : 1.58), z: a.z };
+    return { x: a.x, y: a.body.y + (a.isPlayer ? EYE : 1.58) - (a.crouch ? CROUCH_DROP : 0), z: a.z };
   }
 
   los(a, b) {
     const e = this.eye(a);
     const tx = b.x;
-    const ty = b.body.y + 1.2;
+    const ty = b.body.y + (b.crouch ? 0.8 : 1.2);
     const tz = b.z;
     const dx = tx - e.x;
     const dy = ty - e.y;
@@ -160,7 +162,7 @@ export class GameSim {
   rayActor(ox, oy, oz, dx, dy, dz, o, maxT) {
     let best = null;
     // head sphere
-    const hy = o.body.y + 1.58;
+    const hy = o.body.y + 1.58 - (o.crouch ? CROUCH_DROP : 0);
     const hr = 0.2;
     const lx = ox - o.x;
     const ly = oy - hy;
@@ -182,7 +184,7 @@ export class GameSim {
       if (D >= 0) {
         const t = (-B - Math.sqrt(D)) / A;
         const y = oy + dy * t;
-        if (t > 0 && t < (best ? best.t : maxT) && y > o.body.y && y < o.body.y + 1.42) best = { t, head: false };
+        if (t > 0 && t < (best ? best.t : maxT) && y > o.body.y && y < o.body.y + (o.crouch ? 0.95 : 1.42)) best = { t, head: false };
       }
     }
     return best;
@@ -222,7 +224,7 @@ export class GameSim {
 
   botShoot(a, t, dist) {
     const e = this.eye(a);
-    const ty = t.body.y + 1.15;
+    const ty = t.body.y + (t.crouch ? 0.75 : 1.15);
     let dx = t.x - e.x;
     let dy = ty - e.y;
     let dz = t.z - e.z;

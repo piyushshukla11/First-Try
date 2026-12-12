@@ -11,7 +11,7 @@ import { gunMaterials } from './render/guns.js';
 import { createViewmodel } from './render/viewmodel.js';
 import { createEffects } from './render/effects.js';
 import { drawPlan, drawMarker } from './render/plan2d.js';
-import { GameSim, norm } from './sim.js';
+import { GameSim, norm, CROUCH_DROP } from './sim.js';
 import { WEAPONS, Arsenal, DRAW_TIME } from './actors/weapons.js';
 import * as audio from './audio.js';
 import { stepBody, jump } from './actors/body.js';
@@ -26,6 +26,7 @@ import { BOT_CHARACTERS, PLAYER_CHARACTER } from './actors/characters.js';
 
 const WALK = 3.2;
 const RUN = 6.5;
+const CROUCH_SPEED = 1.8;
 const SENS = 0.0022;
 const LABEL_RANGE = 15;
 
@@ -56,7 +57,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   const vm = createViewmodel();
   const fx = createEffects(scene);
   const post = createPost(renderer, scene, camera, vm);
-  const settings = { quality: 'medium', fov: 74, sens: 1, volume: 0.6, invertY: false, labels: false, ...loadSettings() };
+  const settings = { quality: 'medium', fov: 74, sens: 1, volume: 0.6, invertY: false, labels: false, stats: false, autoQuality: true, ...loadSettings() };
   applySettings();
   const sim = new GameSim(world, nav);
   const player = sim.player;
@@ -194,6 +195,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     if (e.code === 'PageUp') jumpFloor(1);
     if (e.code === 'PageDown') jumpFloor(-1);
     if (e.code === 'Space' && player.alive && !player.riding) jump(player.body);
+    if (e.code === 'F3') {
+      e.preventDefault();
+      applySettings({ stats: !settings.stats });
+    }
     if (e.code === 'KeyR') reload();
     for (const [id, w] of Object.entries(WEAPONS)) if (e.code === `Digit${w.key}`) selectWeapon(id);
     if (e.code === 'KeyV' && S.mode === 'explore') S.xrayLook = !S.xrayLook;
@@ -343,7 +348,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     }
     const dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
-    const spread = S.aiming ? w.aimSpread : player.moving > 0.5 ? w.moveSpread : w.spread;
+    const spread = (S.aiming ? w.aimSpread : player.moving > 0.5 ? w.moveSpread : w.spread) * (player.crouch ? 0.65 : 1);
     const o = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
     if (net) S.pending = new Map();
     const ends = [];
@@ -423,7 +428,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     const k = S.keys;
     const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     const r = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    const speed = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
+    player.crouch = (k.has('KeyC') || k.has('ControlLeft')) && player.body.grounded;
+    const speed = player.crouch ? CROUCH_SPEED : k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
     const fw = forward(player.yaw);
     let vx = fw.x * f + -fw.z * r;
     let vz = fw.z * f + fw.x * r;
@@ -452,9 +458,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
 
   function updateCamera(dt) {
     if (S.view !== 'fp') return;
-    const target = player.body.y + EYE;
+    const target = player.body.y + EYE - (player.crouch ? CROUCH_DROP : 0);
     if (Math.abs(target - S.camY) > 1.2) S.camY = target;
-    S.camY += (target - S.camY) * (1 - Math.exp(-dt * 18));
+    S.camY += (target - S.camY) * (1 - Math.exp(-dt * (player.crouch !== S.wasCrouch ? 12 : 18)));
+    S.wasCrouch = player.crouch;
     const bobAmt = player.moving > 0 && player.body.grounded ? Math.min(1, player.moving / WALK) : 0;
     const bob = Math.sin(S.bob) * 0.04 * bobAmt;
     camera.position.set(player.x, S.camY + bob, player.z);
@@ -530,7 +537,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         a.seenDamageAt = a.lastDamageAt;
         h.hit(performance.now() / 1000);
       }
-      h.update(dt, { speed: a.riding ? 0 : a.moving || 0, pitch: a.pitch || 0, alive: a.alive, now: performance.now() / 1000 });
+      h.update(dt, { speed: a.riding ? 0 : a.moving || 0, pitch: a.pitch || 0, alive: a.alive, now: performance.now() / 1000, crouch: !!a.crouch });
       const cloaked = a.alive && sim.isCloaked(a, now);
       h.setOpacity(cloaked ? (a.isPlayer ? 0.25 : 0.06 + 0.04 * Math.sin(now * 20)) : 1);
       h.setGhost(a.alive && xr && !a.isPlayer && Math.hypot(a.x - player.x, a.z - player.z) < 40);
@@ -670,7 +677,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         if (e.shooter !== player && !e.quiet) {
           const src = e.from;
           const dist = Math.hypot(src.x - player.x, src.z - player.z, src.y - player.body.y);
-          audio.shot(e.weapon || 'rifle', dist, Math.abs(world.floorOf(src.y - 1.5) - levelOf(player)));
+          audio.shot(e.weapon || 'rifle', dist, Math.abs(world.floorOf(src.y - 1.5) - levelOf(player)), src);
         }
         if (e.normal) {
           fx.hole(e.to, e.normal);
@@ -791,8 +798,11 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       phase: active(player, 'phase', now),
       cloak: active(player, 'cloak', now),
       xray: active(player, 'xray', now),
-      online: net ? { room: S.room, players: S.netPlayers, status: S.netStatus } : null,
-      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.mode === 'tdm' ? a.team ?? null : null })) : [],
+      online: net || S.netStatus === 'reconnecting' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null } : null,
+      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.mode === 'tdm' ? a.team ?? null : null, ping: net ? (a.isPlayer ? S.ping : a.human ? a.ping : null) : null })) : [],
+      stats: settings.stats ? { fps: S.fps || 0, ping: net ? S.ping ?? null : null, calls: renderer.info.render.calls, quality: settings.quality } : null,
+      notice: S.notice && tnow - S.notice.t < 4000 ? S.notice.text : null,
+      crouch: !!player.crouch,
       bots: net ? sim.actors.filter((a) => a.proxy && !a.human).length : sim.bots.length,
       banner: S.banner && tnow - S.banner.t < 1800 ? S.banner : null,
       paused: !!S.paused,
@@ -824,6 +834,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   }
 
   function leaveOnline() {
+    S.ping = null;
+    clearTimeout(S.retryTimer);
     if (!net) return;
     net.close();
     net = null;
@@ -835,8 +847,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     sim.rebuild();
   }
 
-  function goOnline({ name, room, bots, mode = 'ffa' }) {
+  function goOnline({ name, room, bots, mode = 'ffa' }, retry = 0) {
     leaveOnline();
+    clearTimeout(S.retryTimer);
+    S.lastJoin = { name, room, bots, mode };
     S.mode = 'online';
     S.room = room;
     S.netStatus = 'connecting';
@@ -876,9 +890,16 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         respawnAt(m.spawn);
       },
       onSnap: applySnap,
+      onPing: (ms) => (S.ping = S.ping == null ? ms : Math.round(S.ping * 0.6 + ms * 0.4)),
       onFull: (m) => (S.netStatus = `room full (${m.max} players)`),
-      onClose: () => {
-        if (S.netStatus === 'online' || S.netStatus === 'connecting') S.netStatus = 'disconnected';
+      onClose: (wasOpen) => {
+        if (!['online', 'connecting', 'reconnecting'].includes(S.netStatus)) return;
+        // dropped: try again (the server keeps your score for a while)
+        const next = wasOpen ? 1 : retry + 1; // a connection that worked starts the count again
+        if (next <= 6 && (wasOpen || retry > 0)) {
+          S.netStatus = 'reconnecting';
+          S.retryTimer = setTimeout(() => net && goOnline(S.lastJoin, next), 1000 + next * 800);
+        } else S.netStatus = 'disconnected';
       },
     });
   }
@@ -917,7 +938,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       };
     }
     const seen = new Set();
-    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch, team] of m.a) {
+    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch, team, crouch, ping] of m.a) {
       if (id === myId) {
         player.team = team >= 0 ? team : null;
         player.health = hp;
@@ -954,6 +975,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       a.moving = moving;
       a.weapon = weapon;
       a.pitch = pitch || 0;
+      a.crouch = !!crouch;
+      a.ping = ping;
       a.kills = kills;
       a.deaths = deaths;
     }
@@ -1027,6 +1050,8 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       ph: active(player, 'phase', sim.now) ? 1 : 0,
       w: arms.cur,
       xr: active(player, 'xray', sim.now) ? 1 : 0,
+      cr: player.crouch ? 1 : 0,
+      pg: S.ping ?? 0,
     });
   }
 
@@ -1083,7 +1108,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       const ph = Math.floor(S.bob / Math.PI);
       if (ph !== S.stepPh) {
         S.stepPh = ph;
-        audio.step(0, player.moving > 4);
+        audio.step(0, player.moving > 4, null, player.crouch);
       }
     }
     for (const a of sim.actors) {
@@ -1093,18 +1118,51 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       a.stepT = (a.stepT || Math.random() * 0.4) - dt;
       if (a.stepT <= 0) {
         a.stepT = a.moving > 4 ? 0.3 : 0.45;
-        audio.step(d, a.moving > 4);
+        audio.step(d, a.moving > 4, { x: a.x, y: a.body.y + 0.1, z: a.z }, a.crouch);
       }
     }
   }
+  // frame rate (shown with F3) and automatic graphics lowering when the game runs slow
+  const listenDir = new THREE.Vector3();
+  const QUALITY_STEPS = ['high', 'medium', 'low'];
+  function trackFps(t) {
+    S.fpsN = (S.fpsN || 0) + 1;
+    S.fpsT0 ??= t;
+    if (t - S.fpsT0 < 1000) return;
+    S.fps = Math.round((S.fpsN * 1000) / (t - S.fpsT0));
+    S.fpsN = 0;
+    S.fpsT0 = t;
+    // judge over 5 s of first-person play, after a warm-up
+    const playing = S.view === 'fp' && !S.paused && document.visibilityState === 'visible';
+    if (!playing) {
+      S.slow = [];
+      S.fpSince = null;
+      return;
+    }
+    S.fpSince ??= t;
+    if (!settings.autoQuality || t - S.fpSince < 6000) return;
+    S.slow = [...(S.slow || []), S.fps].slice(-5);
+    const i = QUALITY_STEPS.indexOf(settings.quality);
+    if (S.slow.length === 5 && S.slow.every((f) => f < 40) && i >= 0 && i < QUALITY_STEPS.length - 1) {
+      applySettings({ quality: QUALITY_STEPS[i + 1] });
+      S.notice = { text: `Low frame rate: graphics set to ${QUALITY_STEPS[i + 1]}`, t: performance.now() };
+      S.slow = [];
+    }
+  }
+
   function frame() {
     raf = requestAnimationFrame(frame);
     const t = performance.now();
     const dt = Math.min(0.05, (t - last) / 1000);
     last = t;
     if (S.view === 'plan') return;
+    trackFps(t);
     logic(dt);
     updateCamera(dt);
+    if (S.view === 'fp') {
+      camera.getWorldDirection(listenDir);
+      audio.setListener(camera.position.x, camera.position.y, camera.position.z, listenDir.x, listenDir.y, listenDir.z);
+    }
     if (S.view === 'overview') {
       controls.autoRotate = true;
       controls.update();

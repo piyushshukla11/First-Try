@@ -237,3 +237,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   .menu .tagline { display: none; }
   .menu .roster { display: none; }
 }
+.stats { position: absolute; left: 14px; top: 240px; padding: 4px 9px; font-size: 11px; z-index: 20; color: #d1d5db; }
+.notice2 { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 12px; font-size: 12.5px; z-index: 20; color: #fde68a; }
+td.ping { font-size: 11px; padding-left: 10px; }

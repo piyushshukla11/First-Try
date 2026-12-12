@@ -138,6 +138,7 @@ export function makeHumanoid({ color = '#9ca3af', gunMats, weapon = 'rifle' }) {
   let phase = 0;
   let hitAt = -9;
   let deadT = 0;
+  let cr = 0; // crouch amount 0..1
 
   return {
     root,
@@ -174,7 +175,8 @@ export function makeHumanoid({ color = '#9ca3af', gunMats, weapon = 'rifle' }) {
       hitAt = now;
     },
     // speed m/s, pitch radians, alive, dt seconds, now seconds
-    update(dt, { speed = 0, pitch = 0, alive = true, now = 0 }) {
+    update(dt, { speed = 0, pitch = 0, alive = true, now = 0, crouch = false }) {
+      cr += ((crouch && alive ? 1 : 0) - cr) * (1 - Math.exp(-dt * 12));
       if (!alive) {
         deadT = Math.min(1, deadT + dt * 2.2);
         const e = 1 - (1 - deadT) ** 3;
@@ -189,14 +191,16 @@ export function makeHumanoid({ color = '#9ca3af', gunMats, weapon = 'rifle' }) {
       phase += dt * (2.2 + speed * 1.6);
       const sw = Math.sin(phase);
       const A = 0.55 * k * run;
-      legs[0].hip.rotation.x = sw * A;
-      legs[1].hip.rotation.x = -sw * A;
-      legs[0].knee.rotation.x = -Math.max(0, -Math.cos(phase)) * A * 1.5;
-      legs[1].knee.rotation.x = -Math.max(0, Math.cos(phase)) * A * 1.5;
-      hips.position.y = 0.94 + Math.abs(Math.cos(phase)) * 0.035 * k;
+      // crouch: thighs forward, knees bent, hips down, torso leaning in (walk swing shrinks)
+      const ws = 1 - cr * 0.7;
+      legs[0].hip.rotation.x = sw * A * ws + cr * 1.1;
+      legs[1].hip.rotation.x = -sw * A * ws + cr * 1.1;
+      legs[0].knee.rotation.x = -Math.max(0, -Math.cos(phase)) * A * 1.5 * ws - cr * 1.6;
+      legs[1].knee.rotation.x = -Math.max(0, Math.cos(phase)) * A * 1.5 * ws - cr * 1.6;
+      hips.position.y = 0.94 - cr * 0.33 + Math.abs(Math.cos(phase)) * 0.035 * k * ws;
       // aim pose: both arms forward holding the weapon, torso follows aim pitch
       const flinch = Math.max(0, 1 - (now - hitAt) / 0.25);
-      spine.rotation.x = THREE.MathUtils.clamp(pitch, -0.7, 0.7) * 0.55 + flinch * 0.25 + k * 0.08;
+      spine.rotation.x = THREE.MathUtils.clamp(pitch, -0.7, 0.7) * 0.55 + flinch * 0.25 + k * 0.08 - cr * 0.22;
       spine.rotation.y = Math.sin(phase * 0.5) * 0.03 * k;
       head.rotation.x = THREE.MathUtils.clamp(pitch, -0.7, 0.7) * 0.35;
       arms[1].shoulder.rotation.set(1.15, 0, -0.15);
