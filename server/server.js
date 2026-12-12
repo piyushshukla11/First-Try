@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { World } from '../src/game/world/world.js';
-import { Nav } from '../src/game/world/nav.js';
+import { getMap, MAPS, MODES } from '../src/game/maps.js';
 import { GameSim } from '../src/game/sim.js';
 import { Actor } from '../src/game/actors/actor.js';
 import { PLAYER_CHARACTER } from '../src/game/actors/characters.js';
@@ -15,21 +14,30 @@ import { WEAPONS, maxShotDamage } from '../src/game/actors/weapons.js';
 
 const PORT = +(process.env.PORT || 8080);
 const MAX_PLAYERS = 6;
-const MATCH = { limit: 25, seconds: 600, intermission: 12 };
+const MATCH = { limit: 25, teamLimit: 50, seconds: 600, intermission: 12 };
 const TICK = 1 / 30;
 const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const ACCENTS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#c084fc'];
 
-const t0 = Date.now();
-const world = new World();
-const nav = new Nav(world);
-console.log(`building generated in ${Date.now() - t0} ms`);
+for (const id of Object.keys(MAPS)) {
+  const t0 = Date.now();
+  getMap(id);
+  console.log(`map ${id} built in ${Date.now() - t0} ms`);
+}
 
 // ---------------------------------------------------------------- static files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
+  // room lookup, so a client can load the right map before joining: GET /api/room?code=xyz
+  if (url.pathname === '/api/room') {
+    const code = cleanCode(url.searchParams.get('code'));
+    const r = rooms.get(code);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(r ? { code, exists: true, map: r.map, mode: r.mode, players: r.clients.size, max: MAX_PLAYERS } : { code, exists: false }));
+    return;
+  }
   let file = path.normalize(path.join(DIST, decodeURIComponent(url.pathname)));
   if (!file.startsWith(DIST)) {
     res.writeHead(403).end();
@@ -48,17 +56,23 @@ const server = http.createServer((req, res) => {
 const rooms = new Map();
 const r2 = (v) => Math.round(v * 100) / 100;
 
+const cleanCode = (c) => (String(c || 'halden').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'halden').slice(0, 24);
+
 class Room {
-  constructor(code, bots) {
+  constructor(code, bots, map, mode) {
     this.code = code;
+    this.map = MAPS[map] ? map : 'tower';
+    this.mode = MODES[mode] ? mode : 'ffa';
+    const { world, nav } = getMap(this.map);
+    this.world = world;
     this.sim = new GameSim(world, nav, { localPlayer: false });
-    this.sim.setBattle(true, Math.max(0, Math.min(8, bots | 0)));
+    this.sim.setBattle(true, Math.max(0, Math.min(8, bots | 0)), { mode: this.mode });
     this.clients = new Map(); // ws -> actor
     this.events = [];
     this.tickN = 0;
     this.match = { endsAt: this.sim.now + MATCH.seconds, over: false, restartAt: 0, winner: null, winnerId: null };
     this.timer = setInterval(() => this.tick(), TICK * 1000);
-    console.log(`room "${code}" opened with ${this.sim.bots.length} bots`);
+    console.log(`room "${code}" opened: ${this.map} · ${this.mode} · ${this.sim.bots.length} bots`);
   }
 
   join(ws, name) {
@@ -75,10 +89,11 @@ class Room {
     const a = new Actor({ ...PLAYER_CHARACTER, name: nm, accent: color, color }, true);
     a.remote = true;
     a.ws = ws;
+    if (this.mode === 'tdm') a.team = this.sim.smallerTeam();
     this.sim.addRemote(a);
     this.sim.spawn(a);
     this.clients.set(ws, a);
-    ws.send(JSON.stringify({ t: 'welcome', id: a.id, name: nm, room: this.code, spawn: this.spawnMsg(a), max: MAX_PLAYERS }));
+    ws.send(JSON.stringify({ t: 'welcome', id: a.id, name: nm, room: this.code, map: this.map, mode: this.mode, team: a.team ?? null, spawn: this.spawnMsg(a), max: MAX_PLAYERS }));
     this.events.push({ k: 'join', name: nm });
     console.log(`[${this.code}] ${nm} joined (${this.clients.size}/${MAX_PLAYERS})`);
     return a;
@@ -120,11 +135,11 @@ class Room {
       if (![m.o.x, m.o.y, m.o.z].every(Number.isFinite) || !ends.length) return;
       this.events.push({ k: 'shot', by: a.id, o: m.o, e: ends, w: WEAPONS[m.w] ? m.w : 'rifle' });
       a.powers.cloak.until = 0;
-      const L = world.floorOf(a.body.y);
+      const L = this.world.floorOf(a.body.y);
       for (const b of sim.bots) if (b.alive && Math.hypot(b.x - a.x, b.z - a.z) < 24) b.brain.hear(a.x, a.z, L, sim.now);
     } else if (m.t === 'hit') {
       const target = sim.actors.find((o) => o.id === m.id);
-      if (!a.alive || !target || !target.alive || target === a) return;
+      if (!a.alive || !target || !target.alive || target === a || !sim.hostile(a, target)) return;
       const w = WEAPONS[m.w];
       if (!w) return;
       if (Math.hypot(target.x - a.x, target.body.y - a.body.y, target.z - a.z) > w.range + 5) return;
@@ -143,22 +158,32 @@ class Room {
     const mt = this.match;
     if (!mt.over) {
       sim.update(TICK);
-      const top = [...sim.actors].sort((x, y) => y.kills - x.kills)[0];
-      if (top && (top.kills >= MATCH.limit || sim.now >= mt.endsAt)) {
-        Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: top.name, winnerId: top.id });
-        console.log(`[${this.code}] match over, ${top.name} wins with ${top.kills}`);
+      if (this.mode === 'tdm') {
+        const [r, b] = sim.teamScore;
+        if (Math.max(r, b) >= MATCH.teamLimit || sim.now >= mt.endsAt) {
+          const win = r === b ? null : r > b ? 0 : 1;
+          Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: win == null ? 'Draw' : ['Red', 'Blue'][win], winnerTeam: win, winnerId: null });
+          console.log(`[${this.code}] match over, ${mt.winner} (${r}-${b})`);
+        }
+      } else {
+        const top = [...sim.actors].sort((x, y) => y.kills - x.kills)[0];
+        if (top && (top.kills >= MATCH.limit || sim.now >= mt.endsAt)) {
+          Object.assign(mt, { over: true, restartAt: sim.now + MATCH.intermission, winner: top.name, winnerId: top.id, winnerTeam: null });
+          console.log(`[${this.code}] match over, ${top.name} wins with ${top.kills}`);
+        }
       }
     } else {
       sim.now += TICK;
       if (sim.now >= mt.restartAt) {
         // new match: reset scores, respawn everyone
+        sim.teamScore = [0, 0];
         for (const a of sim.actors) {
           a.kills = 0;
           a.deaths = 0;
           sim.spawn(a);
           if (a.remote) this.events.push({ k: 'respawn', id: a.id, ...this.spawnMsg(a) });
         }
-        Object.assign(mt, { over: false, endsAt: sim.now + MATCH.seconds, winner: null, winnerId: null });
+        Object.assign(mt, { over: false, endsAt: sim.now + MATCH.seconds, winner: null, winnerId: null, winnerTeam: null });
       }
     }
     for (const e of sim.drainEvents()) {
@@ -185,6 +210,7 @@ class Room {
       o.char.color || o.char.accent,
       o.weapon || o.char.weapon || 'rifle',
       r2(o.pitch || 0),
+      o.team ?? -1,
     ]);
     for (const e of this.events) {
       if (e.k === 'shot') {
@@ -193,7 +219,7 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const m = { limit: MATCH.limit, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const m = { mode: this.mode, map: this.map, limit: this.mode === 'tdm' ? MATCH.teamLimit : MATCH.limit, ts: sim.teamScore, winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
     const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);
@@ -213,10 +239,10 @@ wss.on('connection', (ws) => {
       return;
     }
     if (m.t === 'join' && !room) {
-      const code = (String(m.room || 'halden').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'halden').slice(0, 24);
+      const code = cleanCode(m.room);
       room = rooms.get(code);
       if (!room) {
-        room = new Room(code, m.bots ?? 0);
+        room = new Room(code, m.bots ?? 0, m.map, m.mode);
         rooms.set(code, room);
       }
       me = room.join(ws, m.name);

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawPlan, drawMarker } from './game/render/plan2d.js';
-import { LEVELS, BUILDING } from './game/layout/plan.js';
 
 export default function FloorPlanView({ engine, onWalk }) {
   const [level, setLevel] = useState(() => engine.getLevel());
   const ref = useRef(null);
-  const floor = engine.world.floors[level];
+  const world = engine.world;
+  const floor = world.floors[Math.min(level, world.levels - 1)];
+  const LEVELS = world.floors.map((f) => world.levelInfo(f.level));
 
   useEffect(() => {
     const c = ref.current;
@@ -36,7 +37,7 @@ export default function FloorPlanView({ engine, onWalk }) {
           {LEVELS[level].name} <span className="muted">· {LEVELS[level].programme}</span>
         </div>
         <div className="mono muted small">
-          {BUILDING.code}-{LEVELS[level].code} · {rooms} rooms · {floor.doors.length} doors · 64 × 44 m
+          {world.code}-{LEVELS[level].code} · {rooms} areas · {floor.doors.length} doors · {world.hx * 2} × {world.hz * 2} m
         </div>
         <div className="levels">
           {[...LEVELS.keys()].reverse().map((i) => (

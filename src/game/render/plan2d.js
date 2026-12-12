@@ -1,9 +1,9 @@
 // 2D floor plan, used by the HUD minimap and the Floor Plan view. North (-z) is up.
-import { HX, HZ, ST, TYPES, WALL_T } from '../constants.js';
+import { HX as TOWER_HX, HZ as TOWER_HZ, ST, TYPES, WALL_T } from '../constants.js';
 import { STAIRS, localRect, toWorld } from '../layout/stairs.js';
 import { isOpen } from '../layout/process.js';
 
-export function planTransform(x, y, w, h, pad = 8) {
+export function planTransform(x, y, w, h, pad = 8, HX = TOWER_HX, HZ = TOWER_HZ) {
   const s = Math.min((w - 2 * pad) / (2 * HX), (h - 2 * pad) / (2 * HZ));
   const ox = x + (w - 2 * HX * s) / 2;
   const oy = y + (h - 2 * HZ * s) / 2;
@@ -11,14 +11,24 @@ export function planTransform(x, y, w, h, pad = 8) {
 }
 
 export function drawPlan(ctx, floor, box, { labels = false } = {}) {
-  const T = planTransform(box.x, box.y, box.w, box.h, box.pad ?? 8);
+  const HX = floor.bounds?.hx ?? TOWER_HX;
+  const HZ = floor.bounds?.hz ?? TOWER_HZ;
+  const T = planTransform(box.x, box.y, box.w, box.h, box.pad ?? 8, HX, HZ);
   const { s, X, Y } = T;
   ctx.save();
   ctx.fillStyle = '#0b0b0b';
   ctx.fillRect(X(-HX), Y(-HZ), 2 * HX * s, 2 * HZ * s);
+  // closed city blocks
+  for (const b of floor.blocks || []) {
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(X(b.x0), Y(b.z0), (b.x1 - b.x0) * s, (b.z1 - b.z0) * s);
+    ctx.strokeStyle = '#737373';
+    ctx.strokeRect(X(b.x0), Y(b.z0), (b.x1 - b.x0) * s, (b.z1 - b.z0) * s);
+  }
+  const city = !!floor.blocks;
   for (const r of floor.rooms) {
     const t = TYPES[r.type] || {};
-    ctx.globalAlpha = t.safety ? 0.32 : isOpen(r) ? 0.1 : 0.18;
+    ctx.globalAlpha = t.safety ? 0.32 : city ? (r.id === 'district' ? 0.22 : isOpen(r) ? 0.2 : 0.32) : isOpen(r) ? 0.1 : 0.18;
     ctx.fillStyle = t.color || '#888';
     ctx.fillRect(X(r.x0), Y(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
   }
@@ -35,7 +45,7 @@ export function drawPlan(ctx, floor, box, { labels = false } = {}) {
   // stairs: treads
   ctx.strokeStyle = '#f87171';
   ctx.lineWidth = 1;
-  for (const st of STAIRS) {
+  for (const st of floor.stairs || STAIRS) {
     for (let k = 0; k <= ST.risers; k++) {
       const u = ST.land + k * ST.tread;
       const a = toWorld(st, u, 0);
@@ -75,10 +85,11 @@ export function drawPlan(ctx, floor, box, { labels = false } = {}) {
     }
     ctx.stroke();
   }
-  // facade
+  // facade / roof edges
   ctx.strokeStyle = '#a3a3a3';
   ctx.lineWidth = Math.max(1.5, s * 0.2);
-  ctx.strokeRect(X(-HX), Y(-HZ), 2 * HX * s, 2 * HZ * s);
+  if (floor.level > 0 && floor.blocks) for (const r of floor.rooms) ctx.strokeRect(X(r.x0), Y(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
+  else ctx.strokeRect(X(-HX), Y(-HZ), 2 * HX * s, 2 * HZ * s);
   if (labels && s > 5) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

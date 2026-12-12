@@ -3,15 +3,73 @@ import { createGame } from './game/engine.js';
 import { POWERS } from './game/actors/powers.js';
 import { BOT_CHARACTERS } from './game/actors/characters.js';
 import { WEAPONS, LOADOUT } from './game/actors/weapons.js';
-import { BUILDING } from './game/layout/plan.js';
+import { MAPS, MAP_IDS, MODES, TEAMS } from './game/maps.js';
+import { roomInfo } from './game/net.js';
 
 const Key = ({ k }) => <kbd>{k}</kbd>;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const VIEWS = [
   ['overview', 'Menu'],
   ['fp', 'First Person'],
-  ['plan', 'Floor Plan'],
+  ['plan', 'Map'],
 ];
+const LIMITS = { ffa: [10, 20, 30], tdm: [25, 40, 60] };
+const teamName = (t) => (t == null ? '' : TEAMS[t].name);
+const teamColor = (t) => (t == null ? undefined : TEAMS[t].soft);
+
+function MapPicker({ value, onChange }) {
+  return (
+    <div className="maps">
+      {MAP_IDS.map((id) => (
+        <button key={id} className={`mapcard ${value === id ? 'on' : ''} map-${id}`} onClick={() => onChange(id)}>
+          <b>{MAPS[id].name}</b>
+          <span className="muted small blurb">{MAPS[id].blurb}</span>
+          <span className="mono muted small">{MAPS[id].size}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ModePicker({ value, onChange }) {
+  return (
+    <div className="seg">
+      {Object.values(MODES).map((m) => (
+        <button key={m.id} className={value === m.id ? 'on' : ''} onClick={() => onChange(m.id)}>
+          {m.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TeamBoard({ rows, limit, ts }) {
+  return (
+    <div className="teamboard">
+      {[0, 1].map((t) => (
+        <div key={t} className={`teamcol team-${t}`}>
+          <div className="team-head">
+            <span>{TEAMS[t].name}</span>
+            <b className="mono">{ts ? ts[t] : rows.filter((r) => r.team === t).reduce((a, r) => a + r.k, 0)}</b>
+          </div>
+          <table>
+            <tbody>
+              {rows
+                .filter((r) => r.team === t)
+                .map((r) => (
+                  <tr key={r.name} className={r.you ? 'you' : ''}>
+                    <td>{r.name}</td>
+                    <td className="mono">{r.k}</td>
+                    <td className="mono muted">{r.d}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function Settings({ eng, onClose }) {
   const [s, setS] = useState(() => eng.settings());
@@ -88,6 +146,10 @@ function Controls() {
 }
 
 export default function GameView({ view, setView, onReady }) {
+  const [mapId, setMapId] = useState(() => (MAPS[localStorage.getItem('phaseline-map')] ? localStorage.getItem('phaseline-map') : 'tower'));
+  const [matchMode, setMatchMode] = useState(() => (MODES[localStorage.getItem('phaseline-mode')] ? localStorage.getItem('phaseline-mode') : 'ffa'));
+  const [roomState, setRoomState] = useState(null);
+  const pendingJoin = useRef(null);
   const host = useRef(null);
   const overlay = useRef(null);
   const map = useRef(null);
@@ -96,7 +158,9 @@ export default function GameView({ view, setView, onReady }) {
   const [board, setBoard] = useState(false);
   const [tab, setTab] = useState(() => (new URLSearchParams(location.search).get('room') ? 'online' : 'play'));
   const [bots, setBots] = useState(6);
-  const [limit, setLimit] = useState(20);
+  const [limits, setLimits] = useState({ ffa: 20, tdm: 40 });
+  const limit = limits[matchMode];
+  const setLimit = (n) => setLimits((l) => ({ ...l, [matchMode]: n }));
   const [name, setName] = useState(() => localStorage.getItem('phaseline-name') || '');
   const [room, setRoom] = useState(() => new URLSearchParams(location.search).get('room') || 'halden');
   const [netBots, setNetBots] = useState(0);
@@ -106,12 +170,33 @@ export default function GameView({ view, setView, onReady }) {
   const wasLocked = useRef(false);
 
   useEffect(() => {
-    const e = createGame({ container: host.current, overlay: overlay.current, minimap: () => map.current, onHud: setHud });
+    localStorage.setItem('phaseline-map', mapId);
+    setHud(null);
+    const e = createGame({
+      container: host.current,
+      overlay: overlay.current,
+      minimap: () => map.current,
+      onHud: setHud,
+      map: mapId,
+      // joined a room that plays another map: switch to it, then join again
+      onWrongMap: (j) => {
+        pendingJoin.current = j;
+        setMapId(j.map);
+      },
+    });
     eng.current = e;
     window.__phaseline = e;
     onReady(e);
+    const j = pendingJoin.current;
+    if (j && j.map === mapId) {
+      pendingJoin.current = null;
+      e.goOnline(j);
+      e.setView('fp');
+      setView('fp');
+    }
     return () => e.dispose();
-  }, []);
+  }, [mapId]);
+  useEffect(() => localStorage.setItem('phaseline-mode', matchMode), [matchMode]);
 
   useEffect(() => {
     eng.current?.setView(view);
@@ -154,15 +239,41 @@ export default function GameView({ view, setView, onReady }) {
 
   const roomCode = room.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'halden';
   const shareUrl = `${location.origin}/?room=${roomCode}`;
-  const join = () => {
+  // what the room is playing (if it exists) so everyone loads the same map
+  useEffect(() => {
+    if (tab !== 'online' || view !== 'overview') return;
+    let live = true;
+    const t = setTimeout(async () => {
+      const info = await roomInfo(roomCode);
+      if (live) setRoomState(info);
+    }, 250);
+    const iv = setInterval(async () => {
+      const info = await roomInfo(roomCode);
+      if (live) setRoomState(info);
+    }, 4000);
+    return () => {
+      live = false;
+      clearTimeout(t);
+      clearInterval(iv);
+    };
+  }, [roomCode, tab, view]);
+  const join = async () => {
     const nm = name.trim() || `Player${Math.floor(Math.random() * 90 + 10)}`;
     localStorage.setItem('phaseline-name', nm);
-    eng.current.goOnline({ name: nm, room: roomCode, bots: netBots });
     history.replaceState(null, '', `?room=${roomCode}`);
+    const info = await roomInfo(roomCode);
+    const roomMap = info.exists ? info.map : mapId;
+    const j = { name: nm, room: roomCode, bots: netBots, map: roomMap, mode: info.exists ? info.mode : matchMode };
+    if (roomMap !== mapId) {
+      pendingJoin.current = j;
+      setMapId(roomMap);
+      return;
+    }
+    eng.current.goOnline(j);
     setView('fp');
   };
   const start = (m) => {
-    eng.current.setMode(m, bots, { limit });
+    eng.current.setMode(m, bots, { limit, mode: matchMode });
     setView('fp');
   };
   const resume = () => {
@@ -182,9 +293,9 @@ export default function GameView({ view, setView, onReady }) {
           <div className="panel brand">
             <div className="brand-row">
               <span className="brand-title">{fp ? 'FIRST-PERSON' : view === 'plan' ? 'FLOOR PLAN' : 'PHASELINE'}</span>
-              {fp && <span className="badge">INSIDE THE BUILDING</span>}
+              {fp && <span className="badge">{h?.mapId === 'city' ? 'IN THE CITY' : 'INSIDE THE BUILDING'}</span>}
             </div>
-            <div className="brand-sub mono">{BUILDING.name}</div>
+            <div className="brand-sub mono">{MAPS[mapId].name.toUpperCase()}</div>
           </div>
           <div className="panel switcher">
             {VIEWS.map(([id, label]) => (
@@ -244,7 +355,26 @@ export default function GameView({ view, setView, onReady }) {
           </div>
 
           {/* top-centre: match status */}
-          {battle && h.match && (
+          {battle && h.match && h.match.ts && (
+            <div className="panel matchbar teambar">
+              <span className="tscore team-0">
+                {TEAMS[0].name} <b className="mono">{h.match.ts[0]}</b>
+              </span>
+              <span className="mono time">{mmss(h.match.left)}</span>
+              <span className="tscore team-1">
+                <b className="mono">{h.match.ts[1]}</b> {TEAMS[1].name}
+              </span>
+              <span className="sep" />
+              <span className="muted small">FIRST TO {h.match.limit}</span>
+              {h.team != null && (
+                <>
+                  <span className="sep" />
+                  <span className={`small team-${h.team}`}>YOU: {teamName(h.team).toUpperCase()}</span>
+                </>
+              )}
+            </div>
+          )}
+          {battle && h.match && !h.match.ts && (
             <div className="panel matchbar">
               <span className="mono time">{mmss(h.match.left)}</span>
               <span className="sep" />
@@ -280,12 +410,12 @@ export default function GameView({ view, setView, onReady }) {
                     </>
                   ) : (
                     <>
-                      <b>{f.killer}</b>{' '}
+                      <b style={{ color: teamColor(f.kt) }}>{f.killer}</b>{' '}
                       <span className="muted small">
                         [{f.weapon ? WEAPONS[f.weapon]?.name || f.weapon : '—'}
                         {f.head ? ' · head' : ''}]
                       </span>{' '}
-                      {f.victim}
+                      <span style={{ color: teamColor(f.vt) }}>{f.victim}</span>
                     </>
                   )}
                 </div>
@@ -299,7 +429,7 @@ export default function GameView({ view, setView, onReady }) {
             </div>
           ) : h.prompt ? (
             <div className="panel prompt">
-              <span>{h.prompt.kind === 'lift' ? 'Lift' : 'Fire stair'}</span>
+              <span>{h.prompt.kind === 'lift' ? 'Lift' : h.mapId === 'city' ? 'Stair' : 'Fire stair'}</span>
               <button disabled={!h.prompt.up} onClick={() => eng.current.changeFloor(1)}>
                 <Key k="E" /> Up
               </button>
@@ -375,8 +505,14 @@ export default function GameView({ view, setView, onReady }) {
           </div>
 
           {battle && (board || !h.alive) && !over && (
-            <div className="panel board">
-              <div className="mini-head mono">SCOREBOARD{h.match ? ` · FIRST TO ${h.match.limit}` : ''}</div>
+            <div className={`panel board ${h.match?.ts ? 'wide' : ''}`}>
+              <div className="mini-head mono">
+                SCOREBOARD · {MAPS[h.mapId]?.name.toUpperCase()} · {h.match?.ts ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL'}
+                {h.match ? ` · FIRST TO ${h.match.limit}` : ''}
+              </div>
+              {h.match?.ts ? (
+                <TeamBoard rows={h.board} ts={h.match.ts} />
+              ) : (
               <table>
                 <tbody>
                   {h.board.map((r) => (
@@ -388,6 +524,7 @@ export default function GameView({ view, setView, onReady }) {
                   ))}
                 </tbody>
               </table>
+              )}
             </div>
           )}
 
@@ -403,8 +540,17 @@ export default function GameView({ view, setView, onReady }) {
           {over && (
             <div className="modal-back">
               <div className="panel endcard">
-                <div className={`end-title ${h.match.youWon ? 'win' : ''}`}>{h.match.youWon ? 'VICTORY' : 'MATCH OVER'}</div>
-                <div className="muted">{h.match.youWon ? 'You topped the board.' : `${h.match.winner} wins.`}</div>
+                <div className={`end-title ${h.match.youWon ? 'win' : ''}`}>{h.match.youWon ? 'VICTORY' : h.match.ts && h.match.winnerTeam == null ? 'DRAW' : 'MATCH OVER'}</div>
+                <div className="muted">
+                  {h.match.ts
+                    ? `${TEAMS[0].name} ${h.match.ts[0]} – ${h.match.ts[1]} ${TEAMS[1].name}` + (h.match.winnerTeam != null ? ` · ${h.match.winner} wins` : '')
+                    : h.match.youWon
+                      ? 'You topped the board.'
+                      : `${h.match.winner} wins.`}
+                </div>
+                {h.match.ts ? (
+                  <TeamBoard rows={h.board} ts={h.match.ts} />
+                ) : (
                 <table>
                   <tbody>
                     {h.board.map((r, i) => (
@@ -417,6 +563,7 @@ export default function GameView({ view, setView, onReady }) {
                     ))}
                   </tbody>
                 </table>
+                )}
                 {online ? (
                   <div className="muted small">Next match in {h.match.restartIn ?? 0}s</div>
                 ) : (
@@ -435,13 +582,13 @@ export default function GameView({ view, setView, onReady }) {
             <div className="modal-back pause" onMouseDown={(e) => e.target === e.currentTarget && resume()}>
               <div className="panel pausecard">
                 <div className="end-title">{h.alive || !battle ? (inMatch ? 'PAUSED' : 'READY') : 'ELIMINATED'}</div>
-                <div className="muted small">{mode === 'online' ? 'Online matches keep running while you are in this menu.' : inMatch ? 'The match is frozen.' : 'Walk the building.'}</div>
+                <div className="muted small">{mode === 'online' ? 'Online matches keep running while you are in this menu.' : inMatch ? 'The match is frozen.' : h.mapId === 'city' ? 'Walk the district.' : 'Walk the building.'}</div>
                 <button className="primary big" onClick={resume}>
                   {inMatch ? 'Resume' : 'Start walking'} <span className="small">click to capture the mouse</span>
                 </button>
                 <div className="row">
                   <button onClick={() => setSettingsOpen(true)}>Settings</button>
-                  <button onClick={() => setView('plan')}>Floor plan</button>
+                  <button onClick={() => setView('plan')}>{h.mapId === 'city' ? 'Map' : 'Floor plan'}</button>
                   <button
                     onClick={() => {
                       if (mode === 'online') eng.current.leave();
@@ -466,7 +613,7 @@ export default function GameView({ view, setView, onReady }) {
           <div className="logo">
             PHASE<span>LINE</span>
           </div>
-          <div className="tagline">Fight through a nine-storey tower. See through walls. Walk through them.</div>
+          <div className="tagline">{mapId === 'city' ? 'Fight across a city district and its rooftops.' : 'Fight through a nine-storey tower.'} See through walls. Walk through them.</div>
           {inMatch && h.alive !== undefined && (
             <button className="primary big" onClick={() => setView('fp')}>
               Resume {mode === 'online' ? 'online match' : 'match'}
@@ -489,6 +636,14 @@ export default function GameView({ view, setView, onReady }) {
             {tab === 'play' && (
               <>
                 <div className="field">
+                  <label>Map</label>
+                  <MapPicker value={mapId} onChange={setMapId} />
+                </div>
+                <div className="field">
+                  <label>Mode</label>
+                  <ModePicker value={matchMode} onChange={setMatchMode} />
+                </div>
+                <div className="field">
                   <label>Bots</label>
                   <div className="seg">
                     {[2, 4, 6, 8].map((n) => (
@@ -499,9 +654,9 @@ export default function GameView({ view, setView, onReady }) {
                   </div>
                 </div>
                 <div className="field">
-                  <label>Kills to win</label>
+                  <label>{matchMode === 'tdm' ? 'Team kills to win' : 'Kills to win'}</label>
                   <div className="seg">
-                    {[10, 20, 30].map((n) => (
+                    {LIMITS[matchMode].map((n) => (
                       <button key={n} className={limit === n ? 'on' : ''} onClick={() => setLimit(n)}>
                         {n}
                       </button>
@@ -509,15 +664,24 @@ export default function GameView({ view, setView, onReady }) {
                   </div>
                 </div>
                 <div className="roster">
-                  {BOT_CHARACTERS.slice(0, bots).map((c) => (
+                  {matchMode === 'tdm' && (
+                    <span className="chip">
+                      <i style={{ background: TEAMS[0].color }} />
+                      You <span className="muted">· {TEAMS[0].name} team</span>
+                    </span>
+                  )}
+                  {BOT_CHARACTERS.slice(0, bots).map((c, i) => (
                     <span key={c.id} className="chip">
-                      <i style={{ background: c.color }} />
+                      <i style={{ background: matchMode === 'tdm' ? TEAMS[i % 2 === 0 ? 1 : 0].color : c.color }} />
                       {c.name} <span className="muted">{WEAPONS[c.weapon].name} · {c.powers.map((p) => POWERS[p].name).join(' + ')}</span>
                     </span>
                   ))}
                 </div>
-                <button className="primary big" onClick={() => start('battle')}>
-                  Start battle <span className="small">free-for-all · 8 minutes</span>
+                <button className="primary big" onClick={() => start('battle')} disabled={!h || h.mapId !== mapId}>
+                  {!h || h.mapId !== mapId ? 'Loading map…' : 'Start battle'}{' '}
+                  <span className="small">
+                    {MAPS[mapId].name} · {MODES[matchMode].name.toLowerCase()} · 8 minutes
+                  </span>
                 </button>
               </>
             )}
@@ -527,6 +691,25 @@ export default function GameView({ view, setView, onReady }) {
                   <input placeholder="Your name" maxLength={16} value={name} onChange={(e) => setName(e.target.value)} />
                   <input placeholder="Room code" maxLength={24} value={room} onChange={(e) => setRoom(e.target.value)} />
                 </div>
+                <div className={`roominfo ${roomState?.exists ? 'live' : ''}`}>
+                  {roomState?.offline
+                    ? 'Online play needs the game server (npm start).'
+                    : roomState?.exists
+                      ? `Room “${roomCode}” is playing ${MAPS[roomState.map]?.name || roomState.map} · ${MODES[roomState.mode]?.name || roomState.mode} · ${roomState.players}/${roomState.max} players. You will join that.`
+                      : `“${roomCode}” is a new room: it will play the map and mode you pick here.`}
+                </div>
+                {!roomState?.exists && (
+                  <>
+                    <div className="field">
+                      <label>Map</label>
+                      <MapPicker value={mapId} onChange={setMapId} />
+                    </div>
+                    <div className="field">
+                      <label>Mode</label>
+                      <ModePicker value={matchMode} onChange={setMatchMode} />
+                    </div>
+                  </>
+                )}
                 <div className="field">
                   <label>Bots in a new room</label>
                   <div className="seg">
@@ -537,7 +720,7 @@ export default function GameView({ view, setView, onReady }) {
                     ))}
                   </div>
                 </div>
-                <div className="muted small">Up to 6 players per room. Matches: first to 25 kills or 10 minutes, then a new one starts.</div>
+                <div className="muted small">Up to 6 players per room. Matches: first to 25 kills (team deathmatch: 50 team kills) or 10 minutes, then a new one starts.</div>
                 <div className="row">
                   <button className="primary" onClick={join}>
                     Join “{roomCode}”
@@ -556,9 +739,13 @@ export default function GameView({ view, setView, onReady }) {
             )}
             {tab === 'explore' && (
               <>
-                <div className="muted">No enemies. Walk every floor, ride the lift, climb the stairs. Press V for the see-through blueprint look.</div>
-                <button className="primary big" onClick={() => start('explore')}>
-                  Explore the tower
+                <div className="field">
+                  <label>Map</label>
+                  <MapPicker value={mapId} onChange={setMapId} />
+                </div>
+                <div className="muted">No enemies. {mapId === 'city' ? 'Walk the streets, go into the shops and climb to the roofs.' : 'Walk every floor, ride the lift, climb the stairs.'} Press V for the see-through blueprint look.</div>
+                <button className="primary big" onClick={() => start('explore')} disabled={!h || h.mapId !== mapId}>
+                  Explore {MAPS[mapId].name}
                 </button>
               </>
             )}

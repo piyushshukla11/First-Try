@@ -1,10 +1,10 @@
 // Rendering + input. Owns the Three.js scene and drives the player; game rules live in sim.js.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { World } from './world/world.js';
-import { Nav } from './world/nav.js';
+import { getMap, TEAMS } from './maps.js';
 import { buildScene } from './render/buildScene.js';
 import { buildRealScene } from './render/realScene.js';
+import { buildCityScene, buildCityXray } from './render/cityScene.js';
 import { createPost } from './render/post.js';
 import { makeHumanoid } from './render/humanoid.js';
 import { gunMaterials } from './render/guns.js';
@@ -18,7 +18,6 @@ import { stepBody, jump } from './actors/body.js';
 import { forward, yawTo } from './actors/actor.js';
 import { POWERS, active } from './actors/powers.js';
 import { STOREY, EYE, ST } from './constants.js';
-import { LEVELS, BUILDING } from './layout/plan.js';
 import { toWorld } from './layout/stairs.js';
 import { areaOf } from './layout/process.js';
 import { connectNet } from './net.js';
@@ -30,7 +29,7 @@ const RUN = 6.5;
 const SENS = 0.0022;
 const LABEL_RANGE = 15;
 
-export function createGame({ container, overlay, minimap, onHud }) {
+export function createGame({ container, overlay, minimap, onHud, map = 'tower', onWrongMap }) {
   // ------------------------------------------------------------ three setup
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.info.autoReset = false; // count the whole frame across all passes
@@ -48,10 +47,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
-  const world = new World();
-  const nav = new Nav(world);
-  const real = buildRealScene(world, scene, renderer);
-  const vis = buildScene(world, scene); // the see-through blueprint look (X-Ray, V in Explore)
+  const { world, nav } = getMap(map);
+  const isCity = world.id === 'city';
+  const real = isCity ? buildCityScene(world, scene, renderer) : buildRealScene(world, scene, renderer);
+  const vis = isCity ? buildCityXray(world, scene) : buildScene(world, scene); // the see-through look (X-Ray, V in Explore)
   vis.shell.shell.visible = false;
   // first-person arms + weapon (own render pass) and impact effects
   const vm = createViewmodel();
@@ -80,7 +79,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
 
   const arms = new Arsenal();
 
-  // ammo crates: 6 per level in corridors, halls and on the roof; refill every reserve, 25 s cooldown
+  // ammo crates in corridors, halls, streets and on roofs; refill every reserve, 25 s cooldown
   const crates = [];
   {
     let seed = 4242;
@@ -88,13 +87,14 @@ export function createGame({ container, overlay, minimap, onHud }) {
     const crateGeo = new THREE.BoxGeometry(0.6, 0.36, 0.4);
     const crateEdges = new THREE.EdgesGeometry(crateGeo);
     for (let L = 0; L < world.levels; L++) {
+      const spots = world.crateSpots(L);
       let n = 0;
-      for (let tries = 0; n < 6 && tries < 4000; tries++) {
+      for (let tries = 0; n < spots.count && tries < 6000; tries++) {
         const p = world.randomFree(L, rnd);
         const r = world.roomAt(L, p.x, p.z);
-        if (!r || !['corridor', 'lobby', 'roof'].includes(r.type)) continue;
-        if (world.stairNear(p.x, 0, p.z, 3) || world.liftNear(p.x, p.z)) continue;
-        if (crates.some((c) => c.level === L && Math.hypot(c.x - p.x, c.z - p.z) < 10)) continue;
+        if (!r || !spots.types.includes(r.type)) continue;
+        if (world.stairNear(p.x, L * STOREY, p.z, 3) || world.liftNear(p.x, p.z)) continue;
+        if (crates.some((c) => c.level === L && Math.hypot(c.x - p.x, c.z - p.z) < (spots.spacing || 10))) continue;
         const mat = new THREE.MeshLambertMaterial({ color: '#e5e5e5', emissive: '#404040', transparent: true, opacity: 0.95 });
         const lineMat = new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true });
         const g = new THREE.Group();
@@ -123,7 +123,9 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const figures = new Map();
   const figureFor = (a) => {
     if (!figures.has(a)) {
-      const f = makeHumanoid({ color: a.char.color || a.char.accent || '#9ca3af', gunMats: gunMaterials(), weapon: a.char.weapon || 'rifle' });
+      const team = sim.mode === 'tdm' && a.team != null ? TEAMS[a.team] : null;
+      const f = makeHumanoid({ color: team ? team.color : a.char.color || a.char.accent || '#9ca3af', gunMats: gunMaterials(), weapon: a.char.weapon || 'rifle' });
+      f.team = a.team;
       f.root.userData.h = f;
       scene.add(f.root);
       figures.set(a, f);
@@ -175,7 +177,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     arrivedAt: -9,
   };
   sim.spawn(player, 0);
-  Object.assign(player.body, { x: 0, z: -5, y: 0 });
+  Object.assign(player.body, { x: world.floors[0].spawn[0], z: world.floors[0].spawn[1], y: 0 });
   player.yaw = 0;
   S.camY = EYE;
 
@@ -298,6 +300,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     const L = levelOf(player);
     const to = L + dir;
     if (to < 0 || to > world.roof) return;
+    if (p.kind === 'stair' && (to < (p.st.from ?? 0) || to > (p.st.to ?? world.roof))) return;
     if (p.kind === 'lift') {
       sim.startRide(player, to);
       player.yaw = 0;
@@ -443,7 +446,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     if (world.liftNear(player.x, player.z)) S.prompt = { kind: 'lift', up: L < world.roof, down: L > 0 };
     else {
       const st = world.stairNear(player.x, player.body.y, player.z);
-      if (st) S.prompt = { kind: 'stair', st, up: L < world.roof, down: L > 0 };
+      if (st) S.prompt = { kind: 'stair', st, up: L < (st.to ?? world.roof), down: L > (st.from ?? 0) };
     }
   }
 
@@ -540,8 +543,14 @@ export function createGame({ container, overlay, minimap, onHud }) {
     if (S.seenT > 0) return;
     S.seenT = 0.15;
     const xr = active(player, 'xray', sim.now);
+    const dyMax = world.openSky ? 7 : 2.4;
+    const range = world.openSky ? 60 : 35;
     for (const b of others()) {
-      const near = Math.abs(b.body.y - player.body.y) < 2.4 && Math.hypot(b.x - player.x, b.z - player.z) < 35;
+      if (b.alive && !sim.hostile(player, b)) {
+        S.seen.set(b, true); // teammates are always marked
+        continue;
+      }
+      const near = Math.abs(b.body.y - player.body.y) < dyMax && Math.hypot(b.x - player.x, b.z - player.z) < range;
       const vis = b.alive && near && ((xr && Math.hypot(b.x - player.x, b.z - player.z) < 40) || (!sim.isCloaked(b) && sim.los(player, b)));
       S.seen.set(b, vis);
     }
@@ -583,7 +592,9 @@ export function createGame({ container, overlay, minimap, onHud }) {
         const p = project(b.x, b.body.y + 2.05, b.z, w, h);
         if (!p) continue;
         const el = tagPool[t++];
-        const html = `<span>${b.name}</span><i style="width:${Math.max(0, b.health).toFixed(0)}%"></i>`;
+        const mate = !sim.hostile(player, b);
+        const col = sim.mode === 'tdm' && b.team != null ? TEAMS[b.team].soft : null;
+        const html = `<span${col ? ` style="color:${col}"` : ''}>${mate ? '◆ ' : ''}${b.name}</span><i style="width:${Math.max(0, b.health).toFixed(0)}%${col ? `;background:${col}` : ''}"></i>`;
         if (el.dataset.h !== html) {
           el.innerHTML = html;
           el.dataset.h = html;
@@ -610,20 +621,36 @@ export function createGame({ container, overlay, minimap, onHud }) {
       planCache.clear();
     }
     const L = levelOf(player);
+    // big maps: draw the whole storey once at high resolution and show a window around the player
+    const zoom = isCity ? 34 : 0; // metres from the centre to the edge of the minimap
     if (!planCache.has(L)) {
       const off = document.createElement('canvas');
-      off.width = W;
-      off.height = H;
-      const T = drawPlan(off.getContext('2d'), world.floors[L], { x: 0, y: 0, w: W, h: H, pad: 6 * dpr });
+      const ppm = zoom ? Math.max(4, W / (2 * zoom)) : 0; // pixels per metre of the cached map
+      off.width = zoom ? Math.round(2 * world.hx * ppm) : W;
+      off.height = zoom ? Math.round(2 * world.hz * ppm) : H;
+      const T = drawPlan(off.getContext('2d'), world.floors[L], { x: 0, y: 0, w: off.width, h: off.height, pad: zoom ? 0 : 6 * dpr });
       planCache.set(L, { off, T });
     }
-    const { off, T } = planCache.get(L);
+    const { off, T: full } = planCache.get(L);
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, W, H);
-    ctx.drawImage(off, 0, 0);
+    let T = full;
+    if (zoom) {
+      const pxPerM = W / (2 * zoom);
+      const k = pxPerM / full.s;
+      const cx = full.X(player.x);
+      const cy = full.Y(player.z);
+      const sw = W / k;
+      const sh = H / k;
+      ctx.fillStyle = '#050505';
+      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(off, cx - sw / 2, cy - sh / 2, sw, sh, 0, 0, W, H);
+      T = { s: pxPerM, X: (v) => (full.X(v) - (cx - sw / 2)) * k, Y: (v) => (full.Y(v) - (cy - sh / 2)) * k };
+    } else ctx.drawImage(off, 0, 0);
     for (const b of others()) {
-      if (!S.seen.get(b) || levelOf(b) !== L) continue;
-      drawMarker(ctx, T, b.x, b.z, b.yaw, '#ef4444', false);
+      if (!S.seen.get(b) || (levelOf(b) !== L && !world.openSky)) continue;
+      const mate = !sim.hostile(player, b);
+      drawMarker(ctx, T, b.x, b.z, b.yaw, mate ? TEAMS[b.team]?.color || '#60a5fa' : '#ef4444', false);
     }
     if (S.mode !== 'explore') {
       for (const c of crates) {
@@ -664,7 +691,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
         audio.sfx('hurt');
         S.hurtFrom = e.attacker ? yawTo(e.attacker.x - player.x, e.attacker.z - player.z) : null;
       } else if (e.type === 'kill') {
-        S.feed.push({ t: performance.now(), killer: e.attacker?.name || '—', victim: e.target.name, head: e.head, weapon: e.weapon, you: e.attacker === player || e.target === player });
+        S.feed.push({ t: performance.now(), killer: e.attacker?.name || '—', victim: e.target.name, head: e.head, weapon: e.weapon, you: e.attacker === player || e.target === player, kt: sim.mode === 'tdm' ? e.attacker?.team ?? null : null, vt: sim.mode === 'tdm' ? e.target.team ?? null : null });
         if (e.attacker === player) {
           audio.sfx('kill');
           S.banner = { t: performance.now(), name: e.target.name, head: e.head };
@@ -695,7 +722,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
 
   function emitHud() {
     const L = levelOf(player);
-    const info = LEVELS[L];
+    const info = world.levelInfo(L);
     const rt = roomText(L);
     const now = sim.now;
     const tnow = performance.now();
@@ -706,12 +733,16 @@ export function createGame({ container, overlay, minimap, onHud }) {
       total: world.levels,
       levelName: info.name,
       programme: info.programme,
-      floorCode: `${BUILDING.code}-${info.code}`,
+      floorCode: `${world.code}-${info.code}`,
+      mapId: world.id,
+      mapName: world.name,
+      team: sim.mode === 'tdm' ? player.team : null,
+      teamMode: sim.mode === 'tdm',
       room: rt.room,
       sub: rt.sub,
       area: rt.area,
       prompt: S.prompt ? { kind: S.prompt.kind, up: S.prompt.up, down: S.prompt.down } : null,
-      riding: player.riding ? LEVELS[player.riding.to].name : null,
+      riding: player.riding ? world.levelInfo(player.riding.to).name : null,
       arrived: tnow - S.arrivedAt < 1200 ? info.name : null,
       locked: S.locked,
       xrayLook: S.xrayLook,
@@ -761,7 +792,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       cloak: active(player, 'cloak', now),
       xray: active(player, 'xray', now),
       online: net ? { room: S.room, players: S.netPlayers, status: S.netStatus } : null,
-      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive })) : [],
+      board: sim.battle || net ? [...sim.actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((a) => ({ name: a.name, k: a.kills, d: a.deaths, you: a.isPlayer, alive: a.alive, team: sim.mode === 'tdm' ? a.team ?? null : null })) : [],
       bots: net ? sim.actors.filter((a) => a.proxy && !a.human).length : sim.bots.length,
       banner: S.banner && tnow - S.banner.t < 1800 ? S.banner : null,
       paused: !!S.paused,
@@ -771,7 +802,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
         const m = S.match;
         if (!m) return null;
         const lead = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
-        return { limit: m.limit, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
+        return { mode: sim.mode, limit: m.limit, ts: sim.mode === 'tdm' ? [...sim.teamScore] : null, winnerTeam: m.winnerTeam ?? null, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
       })(),
     });
   }
@@ -804,7 +835,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     sim.rebuild();
   }
 
-  function goOnline({ name, room, bots }) {
+  function goOnline({ name, room, bots, mode = 'ffa' }) {
     leaveOnline();
     S.mode = 'online';
     S.room = room;
@@ -826,9 +857,20 @@ export function createGame({ container, overlay, minimap, onHud }) {
       room,
       name,
       bots,
+      map: world.id,
+      mode,
       onWelcome: (m) => {
+        if (m.map && m.map !== world.id) {
+          // the room plays another map: reload with it and join again
+          leaveOnline();
+          S.netStatus = 'switching map';
+          onWrongMap?.({ name, room, bots, map: m.map, mode: m.mode });
+          return;
+        }
         myId = m.id;
         player.name = m.name;
+        player.team = m.team ?? null;
+        sim.mode = m.mode || 'ffa';
         S.room = m.room;
         S.netStatus = 'online';
         respawnAt(m.spawn);
@@ -860,11 +902,24 @@ export function createGame({ container, overlay, minimap, onHud }) {
     S.netPlayers = m.n;
     if (m.m) {
       const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
-      S.netMatch = { limit: m.m.limit, left: m.m.left, over: m.m.over, winner: m.m.winner, youWon: m.m.winnerId === myId, restartIn: m.m.restartIn, lead: lead ? { name: lead[1], k: lead[11], you: lead[0] === myId } : null };
+      const tdm = m.m.mode === 'tdm';
+      S.netMatch = {
+        mode: m.m.mode || 'ffa',
+        limit: m.m.limit,
+        ts: tdm ? m.m.ts : null,
+        winnerTeam: m.m.winnerTeam ?? null,
+        left: m.m.left,
+        over: m.m.over,
+        winner: tdm && m.m.winnerTeam != null ? `${TEAMS[m.m.winnerTeam].name} team` : m.m.winner,
+        youWon: tdm ? m.m.winnerTeam != null && m.m.winnerTeam === player.team : m.m.winnerId === myId,
+        restartIn: m.m.restartIn,
+        lead: lead ? { name: lead[1], k: lead[11], you: lead[0] === myId } : null,
+      };
     }
     const seen = new Set();
-    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch] of m.a) {
+    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch, team] of m.a) {
       if (id === myId) {
+        player.team = team >= 0 ? team : null;
         player.health = hp;
         player.kills = kills;
         player.deaths = deaths;
@@ -883,6 +938,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
         a.proxy = true;
         a.human = human;
         a.netId = id;
+        a.team = team >= 0 ? team : null;
         a.buf = [];
         Object.assign(a.body, { x, y, z });
         proxies.set(id, a);
@@ -916,7 +972,8 @@ export function createGame({ container, overlay, minimap, onHud }) {
         const src = proxies.get(e.from);
         sim.events.push({ type: 'damage', target: player, attacker: src || null, amount: e.amt });
       } else if (e.k === 'kill') {
-        S.feed.push({ t, killer: e.killer || '—', victim: e.victim, head: e.head, weapon: e.w, you: e.kid === myId || e.vid === myId });
+        const teamOf = (id) => (sim.mode !== 'tdm' ? null : id === myId ? player.team : [...proxies.values()].find((p) => p.netId === id)?.team ?? null);
+        S.feed.push({ t, killer: e.killer || '—', victim: e.victim, head: e.head, weapon: e.w, you: e.kid === myId || e.vid === myId, kt: teamOf(e.kid), vt: teamOf(e.vid) });
         if (e.kid === myId) {
           audio.sfx('kill');
           S.banner = { t, name: e.victim, head: e.head };
@@ -997,6 +1054,18 @@ export function createGame({ container, overlay, minimap, onHud }) {
   function checkMatch() {
     const m = S.match;
     if (!m || m.over || !sim.battle) return;
+    if (sim.mode === 'tdm') {
+      const [r, b] = sim.teamScore;
+      if (Math.max(r, b) < m.limit && sim.now < m.endsAt) return;
+      m.over = true;
+      m.winnerTeam = r === b ? null : r > b ? 0 : 1;
+      m.winner = m.winnerTeam == null ? 'Draw' : `${TEAMS[m.winnerTeam].name} team`;
+      m.youWon = m.winnerTeam === player.team;
+      S.firing = false;
+      audio.sfx(m.youWon ? 'kill' : 'death');
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      return;
+    }
     const top = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
     if (top.kills >= m.limit || sim.now >= m.endsAt) {
       m.over = true;
@@ -1043,7 +1112,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     if (S.view === 'fp') footsteps(dt);
     const L = S.view === 'fp' ? levelOf(player) : 0;
     const look = lookNow();
-    real.update(L, look, player.x, player.body.y, player.z);
+    real.update(L, look, player.x, player.body.y, player.z, S.view === 'fp' && world.indoorAt?.(L, player.x, player.z));
     vis.setStyle(L, look === 'xray' ? 'xray' : 'none');
     vis.shell.shell.visible = look === 'xray';
     updateSeen(dt);
@@ -1100,8 +1169,8 @@ export function createGame({ container, overlay, minimap, onHud }) {
       vm.update(0, { aspect: camera.aspect, fov: 60, ads: 0, bob: 0, moving: 0, draw: 0, reload: 0, visible: false });
       camera.fov = 50;
       camera.rotation.set(0, 0, 0);
-      camera.position.set(78, 62, 92);
-      controls.target.set(0, 13, 0);
+      camera.position.set(...world.overview.pos);
+      controls.target.set(...world.overview.target);
       frameView();
       controls.update();
     } else if (v === 'fp') {
@@ -1117,8 +1186,11 @@ export function createGame({ container, overlay, minimap, onHud }) {
     leaveOnline();
     S.mode = m;
     S.botCount = botCount;
+    S.matchMode = opts.mode || S.matchMode || 'ffa';
     S.paused = false;
-    S.match = m === 'battle' ? { limit: opts.limit || 20, endsAt: sim.now + (opts.minutes || 8) * 60, over: false } : null;
+    const tdm = m === 'battle' && S.matchMode === 'tdm';
+    S.lastOpts = { ...opts, mode: S.matchMode };
+    S.match = m === 'battle' ? { limit: opts.limit || (tdm ? 40 : 20), endsAt: sim.now + (opts.minutes || 8) * 60, over: false } : null;
     for (const a of sim.actors) a.diedAt = null;
     for (const [a, fig] of figures) {
       if (!a.isPlayer) {
@@ -1126,11 +1198,16 @@ export function createGame({ container, overlay, minimap, onHud }) {
         figures.delete(a);
       }
     }
-    sim.setBattle(m === 'battle', botCount);
+    sim.setBattle(m === 'battle', botCount, { mode: m === 'battle' ? S.matchMode : 'ffa' });
+    const pf = figures.get(player);
+    if (pf) {
+      scene.remove(pf.root);
+      figures.delete(player);
+    }
     arms.refill();
     S.feed = [];
     S.killer = null;
-    if (m === 'battle') sim.spawn(player, Math.floor(Math.random() * world.levels));
+    if (m === 'battle') sim.spawn(player);
     S.camY = player.body.y + EYE;
     emitHud();
   }
@@ -1141,6 +1218,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
 
   return {
     world,
+    map: world.id,
     setView,
     setMode,
     changeFloor,
@@ -1154,7 +1232,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
         S.keys.clear();
       }
     },
-    restart: () => setMode(S.mode, S.botCount, { limit: S.match?.limit }),
+    restart: () => setMode(S.mode, S.botCount, { ...S.lastOpts, limit: S.match?.limit }),
     leave: () => {
       leaveOnline();
       setMode('explore');
@@ -1190,6 +1268,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       document.removeEventListener('pointerlockchange', onLockChange);
       controls.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       for (const el of [...labelPool, ...tagPool]) el.remove();
     },

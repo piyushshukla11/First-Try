@@ -61,6 +61,13 @@ export const TYPES = {
   server: { color: '#7d7d7d' },
   service: { color: '#737373' },
   lift: { color: '#8a8a8a' },
+  street: { color: '#6b6b6b', open: true },
+  plaza: { color: '#8a8a8a', open: true },
+  park: { color: '#6f8f5f', open: true },
+  yard: { color: '#7a7a7a', open: true },
+  arcade: { color: '#a5a0c8' },
+  warehouse: { color: '#9a9a9a' },
+  garage: { color: '#a59a80' },
   stair: { color: '#dc2626', safety: true },
   firecontrol: { color: '#ef4444', safety: true },
 };

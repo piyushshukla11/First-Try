@@ -87,9 +87,63 @@ export function makeMaterials() {
     city: textured('facade', [12, 14], { roughness: 0.6, metalness: 0.3, emissiveIntensity: 0.7 }, { lit: 0.3 }),
     city_roof: plain('#2a2c30', { roughness: 0.9 }),
     lane: plain('#d8d4c8', { roughness: 0.8 }),
+    // city
+    brick_red: textured('brick', [3.2, 3.2], { roughness: 0.9, bumpScale: 1.6 }),
+    brick_tan: textured('brick', [3.2, 3.2], { roughness: 0.9, bumpScale: 1.6 }, { tone: [176, 140, 96] }),
+    plaster_light: textured('plaster', 3, { roughness: 0.9 }, { tone: [222, 216, 204] }),
+    plaster_dark: textured('plaster', 3, { roughness: 0.9 }, { tone: [92, 96, 112] }),
+    corrugated_grey: textured('corrugated', [2.4, 2.4], { roughness: 0.55, metalness: 0.5, bumpScale: 2 }),
+    grass: textured('grass', 3, { roughness: 1 }),
+    hedge: textured('leaves', 1.5, { roughness: 1, bumpScale: 3 }),
+    curb: textured('concrete', 2, { roughness: 0.9, color: '#c8c6c0' }),
+    sidewalk: textured('pavers', 2, { roughness: 0.9, color: '#d6d2ca' }),
+    window: new THREE.MeshStandardMaterial({ color: '#22313f', emissive: '#7d93a8', emissiveIntensity: 0.32, roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
+    window_frame: plain('#2a2d31', { roughness: 0.5, metalness: 0.5 }),
+    shopfront: new THREE.MeshStandardMaterial({ color: '#3a4a58', roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.35, depthWrite: false, envMapIntensity: 1.6 }),
+    rubber: plain('#151515', { roughness: 0.9 }),
+    car_glass: new THREE.MeshStandardMaterial({ color: '#10161c', roughness: 0.05, metalness: 0.6, envMapIntensity: 1.5 }),
+    headlight: new THREE.MeshStandardMaterial({ color: '#f1f1ea', emissive: '#fff8e0', emissiveIntensity: 0.6, roughness: 0.2 }),
+    taillight: new THREE.MeshStandardMaterial({ color: '#5a0d0d', emissive: '#ff2a2a', emissiveIntensity: 0.5, roughness: 0.3 }),
+    barrier: textured('concrete', 2, { roughness: 0.85, color: '#d9d6cf' }),
+    stripe_red: plain('#c0392b', { roughness: 0.6 }),
+    stripe_white: plain('#f1f1f1', { roughness: 0.6 }),
+    sandbag: textured('fabric', 0.6, { color: '#9c8a64', roughness: 1 }),
+    pallet: textured('wood', 1.2, { roughness: 0.9 }, { tone: [170, 140, 100] }),
+    crate: textured('wood', 1.0, { roughness: 0.85 }, { tone: [150, 112, 70] }),
+    bark: plain('#4a3626', { roughness: 1 }),
+    foliage: textured('leaves', 1.2, { roughness: 1, bumpScale: 2, color: '#9fc58a' }),
+    lamp_head: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#ffe2b0', emissiveIntensity: 0.9 }),
+    signal_red: new THREE.MeshStandardMaterial({ color: '#300', emissive: '#ff3b30', emissiveIntensity: 2 }),
+    signal_green: new THREE.MeshStandardMaterial({ color: '#030', emissive: '#34d399', emissiveIntensity: 2 }),
+    cone: plain('#f97316', { roughness: 0.6 }),
+    road_paint: plain('#e9e6dc', { roughness: 0.8 }),
+    road_yellow: plain('#e0b43a', { roughness: 0.8 }),
   };
   // floors and ceilings are single quads: let both sides block the sun so light can't leak between storeys
   for (const m of Object.values(M)) m.shadowSide = THREE.DoubleSide;
+  // paints and tinted sheet metal on demand: M.paint('#123456'), M.tinted('corrugated', '#9a3412')
+  Object.defineProperty(M, 'paint', {
+    enumerable: false,
+    value(color, params = {}) {
+      const key = `paint_${color}`;
+      if (!M[key]) {
+        M[key] = plain(color, { roughness: 0.32, metalness: 0.55, ...params });
+        M[key].shadowSide = THREE.DoubleSide;
+      }
+      return key;
+    },
+  });
+  Object.defineProperty(M, 'tinted', {
+    enumerable: false,
+    value(kind, color, scale = 2.4) {
+      const key = `${kind}_${color}`;
+      if (!M[key]) {
+        M[key] = textured(kind, [scale, scale], { roughness: 0.6, metalness: 0.4, color, bumpScale: 2 }, { tone: [235, 235, 235] });
+        M[key].shadowSide = THREE.DoubleSide;
+      }
+      return key;
+    },
+  });
   return M;
 }
 

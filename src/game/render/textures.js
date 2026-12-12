@@ -209,6 +209,48 @@ const MAKERS = {
       return [clamp(52 * k), clamp(53 * k), clamp(56 * k), 0.5];
     });
   },
+  // running-bond brick, 16 courses x 4 bricks per tile, with mortar joints
+  brick(size, tone = [150, 72, 52]) {
+    const n = fbm(4, 8);
+    const shade = Array.from({ length: 128 }, () => 0.8 + rnd() * 0.35);
+    return paint(size, (u, v) => {
+      const j = Math.floor(v * 16);
+      const uu = u * 4 + (j % 2) * 0.5;
+      const i = Math.floor(uu);
+      const fu = uu - i;
+      const fv = v * 16 - j;
+      if (fu < 0.04 || fv < 0.12) return [clamp(178 * (0.9 + n(u, v) * 0.15)), clamp(172 * (0.9 + n(u, v) * 0.15)), clamp(160 * (0.9 + n(u, v) * 0.15)), 0.15];
+      const k = shade[(j * 4 + (i % 4)) % 128] * (0.88 + n(u, v) * 0.2);
+      return [clamp(tone[0] * k), clamp(tone[1] * k), clamp(tone[2] * k), 0.6];
+    });
+  },
+  // trimmed grass
+  grass(size, tone = [74, 104, 52]) {
+    const n = fbm(5, 8);
+    const blades = valueNoise(256);
+    return paint(size, (u, v) => {
+      const k = 0.7 + n(u, v) * 0.45 + (blades(u, v) - 0.5) * 0.25;
+      return [clamp(tone[0] * k), clamp(tone[1] * k), clamp(tone[2] * k), 0.4 + blades(u, v) * 0.3];
+    });
+  },
+  // leafy hedge
+  leaves(size, tone = [52, 84, 44]) {
+    const n = valueNoise(64);
+    const m = valueNoise(160);
+    return paint(size, (u, v) => {
+      const k = 0.55 + n(u, v) * 0.4 + m(u, v) * 0.3;
+      return [clamp(tone[0] * k), clamp(tone[1] * k), clamp(tone[2] * k), m(u, v)];
+    });
+  },
+  // corrugated sheet metal: 12 ribs per tile (vertical), light grime
+  corrugated(size, tone = [170, 172, 176]) {
+    const n = fbm(4, 4);
+    return paint(size, (u, v) => {
+      const rib = 0.5 + 0.5 * Math.cos(u * 12 * Math.PI * 2);
+      const k = (0.75 + rib * 0.3) * (0.85 + n(u, v) * 0.2);
+      return [clamp(tone[0] * k), clamp(tone[1] * k), clamp(tone[2] * k), rib];
+    });
+  },
   // roof membrane with seams
   membrane(size) {
     const n = fbm(4, 4);
@@ -255,6 +297,35 @@ function facade(size, lit = 0.28) {
     }
   }
   return { color: c, emissive: e };
+}
+
+// A shop sign: text on a coloured board (drawn once per sign).
+export function signTexture(text, bg = '#111', fg = '#fff', glow = false) {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = bg;
+  x.fillRect(0, 0, c.width, c.height);
+  x.font = '700 96px "Helvetica Neue", Arial, sans-serif';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  if (glow) {
+    x.shadowColor = fg;
+    x.shadowBlur = 24;
+  }
+  x.fillStyle = fg;
+  const w = x.measureText(text).width;
+  const sx = Math.min(1, (c.width - 60) / w);
+  x.save();
+  x.translate(c.width / 2, c.height / 2 + 4);
+  x.scale(sx, 1);
+  x.fillText(text, 0, 0);
+  x.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 const cache = new Map();

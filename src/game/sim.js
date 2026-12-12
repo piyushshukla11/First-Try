@@ -23,18 +23,42 @@ export class GameSim {
     this.hitHandler = null; // online client: report hits to the server instead of applying damage
     this.events = [];
     this.battle = false;
+    this.mode = 'ffa'; // 'ffa' | 'tdm'
+    this.teamScore = [0, 0];
+  }
+
+  // can a hurt b? (free-for-all: anyone else; team deathmatch: the other team)
+  hostile(a, b) {
+    if (!a || !b || a === b) return false;
+    if (this.mode !== 'tdm' || a.team == null || b.team == null) return true;
+    return a.team !== b.team;
+  }
+
+  // the team with fewer fighters (ties go to red)
+  smallerTeam(except = null) {
+    const n = [0, 0];
+    for (const a of this.actors) if (a !== except && a.team != null) n[a.team]++;
+    return n[1] < n[0] ? 1 : 0;
   }
 
   // ------------------------------------------------------------ setup
-  setBattle(on, botCount = 6) {
+  setBattle(on, botCount = 6, { mode = 'ffa' } = {}) {
     this.battle = on;
+    this.mode = mode;
+    this.teamScore = [0, 0];
     this.bots = [];
+    this.rebuild();
+    const tdm = mode === 'tdm';
+    if (this.player) this.player.team = tdm ? 0 : null;
+    for (const r of this.remotes) r.team = tdm ? r.team ?? this.smallerTeam(r) : null;
     if (on) {
       for (let i = 0; i < botCount; i++) {
         const b = new Actor(BOT_CHARACTERS[i % BOT_CHARACTERS.length]);
         b.brain = new BotBrain(b, this);
+        b.team = tdm ? this.smallerTeam() : null;
         this.bots.push(b);
-        this.spawn(b, i % this.world.levels);
+        this.rebuild();
+        this.spawn(b);
       }
     }
     this.rebuild();
@@ -59,14 +83,17 @@ export class GameSim {
     this.rebuild();
   }
 
+  // level: force a storey (explore mode); otherwise the map picks a spot for the fighter's team
   spawn(a, level) {
-    const L = level ?? Math.floor(Math.random() * this.world.levels);
-    let p = this.world.randomFree(L);
+    const team = this.mode === 'tdm' ? a.team : null;
+    const pick = () => (level != null ? { level, ...this.world.randomFree(level) } : this.world.spawnPoint(team));
+    let p = pick();
     for (let k = 0; k < 20; k++) {
-      const clash = this.actors.some((o) => o !== a && o.alive && Math.abs(o.body.y - L * STOREY) < 2 && Math.hypot(o.x - p.x, o.z - p.z) < 14);
+      const clash = this.actors.some((o) => o !== a && o.alive && this.hostile(a, o) && Math.abs(o.body.y - p.level * STOREY) < 2 && Math.hypot(o.x - p.x, o.z - p.z) < 14);
       if (!clash) break;
-      p = this.world.randomFree(L);
+      p = pick();
     }
+    const L = p.level;
     Object.assign(a.body, { x: p.x, y: L * STOREY, z: p.z, vy: 0, grounded: true, phase: false });
     a.yaw = yawTo(-p.x, -p.z) + (Math.random() - 0.5) * 1.2; // face into the building
     a.health = 100;
@@ -168,7 +195,7 @@ export class GameSim {
     let hit = null;
     let head = false;
     for (const a of this.actors) {
-      if (a === shooter || !a.alive) continue;
+      if (a === shooter || !a.alive || !this.hostile(shooter, a)) continue; // shots pass teammates
       const r = this.rayActor(o.x, o.y, o.z, d.x, d.y, d.z, a, tHit);
       if (r && r.t < tHit) {
         tHit = r.t;
@@ -219,6 +246,7 @@ export class GameSim {
 
   damage(target, attacker, amount, head = false, weapon = null) {
     if (!target.alive) return;
+    if (attacker && attacker !== target && !this.hostile(attacker, target)) return; // no friendly fire
     if (this.now - (target.spawnedAt ?? -99) < SPAWN_PROTECTION) return;
     target.health -= amount;
     target.lastDamageAt = this.now;
@@ -229,7 +257,10 @@ export class GameSim {
       target.alive = false;
       target.riding = null;
       target.deaths++;
-      if (attacker && attacker !== target) attacker.kills++;
+      if (attacker && attacker !== target) {
+        attacker.kills++;
+        if (this.mode === 'tdm' && attacker.team != null) this.teamScore[attacker.team]++;
+      }
       target.respawnAt = this.now + (target.isPlayer ? 3.5 : 4.5);
       this.events.push({ type: 'kill', target, attacker, head, weapon });
     }
@@ -309,10 +340,12 @@ export class GameSim {
             if (movable(a)) {
               a.body.x -= (dx / d) * push;
               a.body.z -= (dz / d) * push;
+              this.world.collide(a.body, undefined, a.body.phase);
             }
             if (movable(b)) {
               b.body.x += (dx / d) * push;
               b.body.z += (dz / d) * push;
+              this.world.collide(b.body, undefined, b.body.phase);
             }
           }
         }

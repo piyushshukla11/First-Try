@@ -1,11 +1,11 @@
 // Thin WebSocket client for online matches (see server/server.js for the protocol).
-export function connectNet({ room, name, bots, onWelcome, onSnap, onClose, onFull }) {
+export function connectNet({ room, name, bots, map, mode, onWelcome, onSnap, onClose, onFull }) {
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   const ws = new WebSocket(url);
   let open = false;
   ws.onopen = () => {
     open = true;
-    ws.send(JSON.stringify({ t: 'join', room, name, bots }));
+    ws.send(JSON.stringify({ t: 'join', room, name, bots, map, mode }));
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -23,4 +23,15 @@ export function connectNet({ room, name, bots, onWelcome, onSnap, onClose, onFul
       ws.close();
     },
   };
+}
+
+// What a room is playing (map, mode, players), or { exists: false } for a new code.
+export async function roomInfo(code) {
+  try {
+    const r = await fetch(`/api/room?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    if (!r.ok) return { exists: false };
+    return await r.json();
+  } catch {
+    return { exists: false, offline: true };
+  }
 }

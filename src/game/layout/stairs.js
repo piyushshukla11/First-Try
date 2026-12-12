@@ -46,18 +46,22 @@ export function inHole(st, x, z) {
 }
 
 // Extra colliders a storey gets from its stairs: lane separator and the safety rails that close
-// the lane leading below the ground floor and the lane leading above the roof.
-export function stairColliders(level, roofLevel) {
+// the lane leading below the stair's lowest storey and the lane leading above its top one.
+// A stair runs from storey st.from (default 0) to st.to (default the roof).
+export function stairColliders(level, roofLevel, stairs = STAIRS) {
   const base = level * STOREY;
   const out = [];
-  for (const st of STAIRS) {
-    if (level < roofLevel) {
+  for (const st of stairs) {
+    const from = st.from ?? 0;
+    const to = st.to ?? roofLevel;
+    if (level < from || level > to) continue;
+    if (level < to) {
       out.push({ ...localRect(st, ST.land, ST.flightEnd, ST.sep[0], ST.sep[1]), y0: base, y1: base + STOREY, kind: 'wall', color: '#dc2626', render: 'sep' });
     }
-    if (level === 0) {
+    if (level === from) {
       out.push({ ...localRect(st, ST.land - 0.05, ST.land + 0.05, ST.laneB[0], ST.laneB[1]), y0: base, y1: base + 1.0, kind: 'wall', color: '#dc2626', render: 'rail' });
     }
-    if (level === roofLevel) {
+    if (level === to) {
       out.push({ ...localRect(st, ST.land - 0.05, ST.land + 0.05, ST.laneA[0], ST.sep[1]), y0: base, y1: base + 1.0, kind: 'wall', color: '#dc2626', render: 'rail' });
     }
   }

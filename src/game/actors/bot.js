@@ -43,39 +43,93 @@ export class BotBrain {
   }
 
   // ------------------------------------------------------------ routing
+  // Steps to reach (x, z) on storey `level`: walk to a stair (or the lift), climb or descend storey by
+  // storey, then walk to the spot. Storeys can be split into separate regions (city rooftops), so the
+  // stairs are chosen by a breadth-first search over (storey, region) nodes.
   planRoute(level, x, z) {
-    const { world } = this.g;
+    const { world, nav } = this.g;
     const steps = [];
-    let L = this.level;
-    if (L !== level) {
+    const L = this.level;
+    const sameRegion = L === level && nav.region(L, this.a.x, this.a.z) === nav.region(level, x, z);
+    if (!sameRegion) {
       const n = Math.abs(level - L);
-      const useLift = n >= 2 ? Math.random() < 0.6 : Math.random() < 0.25;
+      const useLift = world.hasLift && L !== level && (n >= 2 ? Math.random() < 0.6 : Math.random() < 0.25);
       if (useLift) {
         steps.push({ kind: 'path', x: 0, z: 0.1 });
         steps.push({ kind: 'lift', to: level });
         steps.push({ kind: 'way', pts: [{ x: 0, z: -2.6 }] });
       } else {
-        const st = world.stairs.reduce((best, s) => {
-          const e = toWorld(s, 0.8, 1.4);
-          const d = Math.hypot(e.x - this.a.x, e.z - this.a.z);
-          return !best || d < best.d ? { s, d } : best;
-        }, null).s;
-        const dir = level > L ? 1 : -1;
-        const seq = dir > 0 ? STAIR_PATH_UP : STAIR_PATH_DOWN;
-        const entry = toWorld(st, seq[0][0], seq[0][1]);
-        steps.push({ kind: 'path', x: entry.x, z: entry.z });
-        for (let k = 0; k < n; k++) {
-          steps.push({ kind: 'way', pts: seq.map(([u, v]) => toWorld(st, u, v)), stair: true });
-          if (k < n - 1) steps.push({ kind: 'way', pts: [entry], stair: true });
+        const hops = this.stairHops(L, level, x, z);
+        if (!hops) {
+          // unreachable target: wander on this storey instead
+          const p = world.randomFree(L);
+          this.route = [{ kind: 'path', x: p.x, z: p.z, final: true }];
+          this.step = null;
+          return this.route;
         }
-        steps.push({ kind: 'way', pts: [toWorld(st, -1.4, 1.4)] });
+        hops.forEach((h, k) => {
+          const seq = h.dir > 0 ? STAIR_PATH_UP : STAIR_PATH_DOWN;
+          const entry = toWorld(h.st, seq[0][0], seq[0][1]);
+          const prev = hops[k - 1];
+          if (prev && prev.st === h.st && prev.dir === h.dir) steps.push({ kind: 'way', pts: [entry], stair: true });
+          else steps.push({ kind: 'path', x: entry.x, z: entry.z });
+          steps.push({ kind: 'way', pts: seq.map(([u, v]) => toWorld(h.st, u, v)), stair: true });
+          const next = hops[k + 1];
+          if (!next || next.st !== h.st || next.dir !== h.dir) steps.push({ kind: 'way', pts: [toWorld(h.st, -1.4, 1.4)] });
+        });
       }
     }
     steps.push({ kind: 'path', x, z, final: true });
     this.route = steps;
     this.step = null;
-    L = level;
     return steps;
+  }
+
+  // shortest list of { st, dir } stair hops from where the bot is to (level, x, z), or null
+  stairHops(fromL, toL, x, z) {
+    const { world, nav } = this.g;
+    const key = (L, r) => `${L}:${r}`;
+    const start = key(fromL, nav.region(fromL, this.a.x, this.a.z));
+    const goal = key(toL, nav.region(toL, x, z));
+    if (start === goal) return [];
+    // stair edges: bottom node (n, region of the up-entry) <-> top node (n+1, region of the down-entry)
+    const edges = new Map();
+    const link = (a, b, hop) => {
+      if (!edges.has(a)) edges.set(a, []);
+      edges.get(a).push({ to: b, hop });
+    };
+    for (const st of world.stairs) {
+      for (let n = st.from ?? 0; n < (st.to ?? world.roof); n++) {
+        const lo = toWorld(st, STAIR_PATH_UP[0][0], STAIR_PATH_UP[0][1]);
+        const hi = toWorld(st, STAIR_PATH_DOWN[0][0], STAIR_PATH_DOWN[0][1]);
+        const a = key(n, nav.region(n, lo.x, lo.z));
+        const b = key(n + 1, nav.region(n + 1, hi.x, hi.z));
+        link(a, b, { st, dir: 1, d: Math.hypot(lo.x - this.a.x, lo.z - this.a.z) });
+        link(b, a, { st, dir: -1, d: Math.hypot(hi.x - this.a.x, hi.z - this.a.z) });
+      }
+    }
+    // BFS, trying nearer stairs first from the start node
+    const prev = new Map([[start, null]]);
+    const q = [start];
+    for (let k = 0; k < q.length; k++) {
+      const node = q[k];
+      if (node === goal) break;
+      const out = [...(edges.get(node) || [])];
+      if (node === start) out.sort((p, r) => p.hop.d - r.hop.d);
+      else {
+        const inSt = prev.get(node)?.hop.st; // keep climbing the same stair
+        out.sort((p, r) => (r.hop.st === inSt) - (p.hop.st === inSt));
+      }
+      for (const e of out) {
+        if (prev.has(e.to)) continue;
+        prev.set(e.to, { node, hop: e.hop });
+        q.push(e.to);
+      }
+    }
+    if (!prev.has(goal)) return null;
+    const hops = [];
+    for (let n = goal; prev.get(n); n = prev.get(n).node) hops.unshift(prev.get(n).hop);
+    return hops;
   }
 
   nextStep() {
@@ -141,9 +195,10 @@ export class BotBrain {
     let best = null;
     let bd = Infinity;
     let bestLos = false;
+    const dyMax = g.world.openSky ? 7 : 2.4;
     for (const o of g.actors) {
-      if (o === a || !o.alive || o.riding) continue;
-      if (Math.abs(o.body.y - a.body.y) > 2.4) continue;
+      if (o === a || !o.alive || o.riding || !g.hostile(a, o)) continue;
+      if (Math.abs(o.body.y - a.body.y) > dyMax) continue;
       const dx = o.x - a.x;
       const dz = o.z - a.z;
       const d = Math.hypot(dx, dz);
@@ -178,7 +233,7 @@ export class BotBrain {
 
   hear(x, z, level, now) {
     if (this.targetVisible) return;
-    if (level !== this.level) return;
+    if (level !== this.level && !this.g.world.openSky) return;
     if (now - (this.heardAt || -99) < 2) return; // already heading for the noise
     this.heardAt = now;
     this.lastSeen = { x, z, level };
@@ -188,7 +243,7 @@ export class BotBrain {
   }
 
   onDamaged(attacker, now) {
-    if (!attacker || this.targetVisible) return;
+    if (!attacker || this.targetVisible || !this.g.hostile(this.a, attacker)) return;
     this.lastSeen = { x: attacker.x, z: attacker.z, level: this.g.world.floorOf(attacker.body.y) };
     this.lastSeenAt = now;
     this.a.yaw = yawTo(attacker.x - this.a.x, attacker.z - this.a.z);
@@ -213,6 +268,7 @@ export class BotBrain {
       this.checkStuck(dt, true);
       return;
     }
+    if (!this.step && !this.route.length && this.onStairs()) this.route = this.stairEscape();
     if (!this.step && !this.route.length) {
       if (this.lastSeen && now - this.lastSeenAt < 7) {
         this.planRoute(this.lastSeen.level, this.lastSeen.x, this.lastSeen.z);
@@ -228,6 +284,18 @@ export class BotBrain {
     this.checkStuck(dt, false);
   }
 
+  // a fight interrupted a stair walk: finish it (down lane A, or up lane B / from the half-landing)
+  stairEscape() {
+    const st = this.g.world.stairs.find((s) => {
+      const { u, v } = toLocal(s, this.a.x, this.a.z);
+      return u > 1.5 && u < 5.5 && v > -0.1 && v < 2.9;
+    });
+    if (!st) return [];
+    const { u, v } = toLocal(st, this.a.x, this.a.z);
+    const pts = u >= 4 ? [[4.7, 2.15], [0.8, 2.15]] : v < 1.4 ? [[0.8, 0.65]] : [[0.8, 2.15]];
+    return [{ kind: 'way', pts: pts.map(([pu, pv]) => toWorld(st, pu, pv)), stair: true }, { kind: 'way', pts: [toWorld(st, -1.4, 1.4)] }];
+  }
+
   onStairs() {
     return this.g.world.stairs.some((st) => {
       const { u, v } = toLocal(st, this.a.x, this.a.z);
@@ -238,10 +306,14 @@ export class BotBrain {
   wander() {
     const { world } = this.g;
     let level = this.level;
-    if (Math.random() < 0.3) {
-      level = Math.max(0, Math.min(world.roof, level + (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.7 ? 1 : 2)));
+    if (world.levels > 1 && Math.random() < (world.openSky ? 0.22 : 0.3)) {
+      if (world.openSky) level = level === 0 ? 1 : 0;
+      else level = Math.max(0, Math.min(world.roof, level + (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.7 ? 1 : 2)));
     }
-    const p = world.randomFree(level);
+    // in team matches, half the patrols head for the other team's half of the map
+    const team = this.a.team;
+    const push = team != null && Math.random() < 0.5 ? (x) => (team === 0 ? x > -world.hx * 0.2 : x < world.hx * 0.2) : null;
+    const p = world.randomFree(level, Math.random, true, push);
     this.planRoute(level, p.x, p.z);
   }
 

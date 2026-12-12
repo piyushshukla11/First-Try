@@ -1,14 +1,15 @@
-# Phaseline — Halden Tower
+# Phaseline
 
-A first-person arena shooter inside a fully walkable nine-level glass tower (React + Three.js).
-Fighters have powers: see through walls, phase through them, blink past barriers, turn invisible.
-Play against bots or online with up to 6 friends.
+A first-person arena shooter with powers (React + Three.js). Two maps: **Halden Tower**, a fully
+walkable nine-level glass tower, and **Kessler District**, a city block with streets, shops you can
+walk into and rooftops. Fighters can see through walls, phase through them, blink past barriers and
+turn invisible. Play free-for-all or team deathmatch, against bots or online with up to 6 friends.
 
 ```bash
 npm install
 npm run build && PORT=8090 npm start   # game + online play on http://localhost:8090
 npm run dev                             # dev server (online play needs `npm start` running on 8080)
-npm test                                # layout + headless battle checks
+npm test                                # tower layout, city layout, headless battles on every map and mode
 ```
 
 ## Deploy (free, so friends can play from anywhere)
@@ -37,10 +38,13 @@ visit after that takes about a minute to wake up.
 
 ## Menus and matches
 
-- Main menu over an orbiting view of the tower: Play (bots, kills to win), Online, Explore, How to play, Settings.
+- Main menu over an orbiting view of the chosen map: Play (map, mode, bots, kills to win), Online, Explore,
+  How to play, Settings. The map and mode you pick are remembered.
 - **Esc** opens the pause menu (offline matches freeze): resume, settings, floor plan, main menu.
-- Offline battle: first to 10/20/30 kills or the most kills after 8 minutes, then a results screen.
-- Online: first to 25 kills or 10 minutes; results for 12 s, then a new match starts automatically.
+- Offline free-for-all: first to 10/20/30 kills or the most kills after 8 minutes, then a results screen.
+- Offline team deathmatch: you on Red with half the bots, the rest on Blue; first team to 25/40/60 kills.
+- Online: free-for-all to 25 kills or team deathmatch to 50 team kills, or 10 minutes; results for 12 s,
+  then a new match starts automatically.
 - Settings (saved in the browser): graphics quality, field of view, mouse sensitivity, volume,
   invert Y, room labels.
 
@@ -59,10 +63,34 @@ visit after that takes about a minute to wake up.
 - Two switch-back fire stairs run the full height: walk up lane A, turn on the half-landing, walk up lane B
   and you are on the next floor (16 risers a storey). E/Q at a stair is a shortcut. The lift serves every level.
 
+## Kessler District (the city map)
+
+- 124 × 92 m of city: Kessler Avenue (wrecked cars, a bus slewed across two lanes, a sandbag checkpoint),
+  Mill Street, Harbour Road and Bell Lane, a market square with stalls and a fountain, a car park, a
+  container yard (stacked containers), Juniper Park and back alleys, ringed by tall closed buildings.
+- Seven buildings you can walk into: Corner Café, Neon Arcade, Halden Pharmacy, Precinct 9 (police),
+  Starlite Diner, Dockside Warehouse and Rapid Auto Repair. Each has doors to the street, rooms,
+  furniture, and a stair in a corner that climbs to its **roof** (parapets, AC units, tanks for cover).
+  Rooftops are the second storey: sniper nests over the streets. You can drop off a roof to the street.
+- The layout is plain data (`src/game/layout/city.js`) used by the browser, the server and the tests;
+  `tests/city.test.mjs` checks every street, room and roof is reachable, every stair can be walked, a bot
+  can tour every roof, and team spawns are on the right side.
+- Bots plan across separate rooftops: a breadth-first search over (storey, area) nodes picks which
+  stairs to take (down one building, across the street, up another).
+
+## Team deathmatch
+
+- Red vs Blue. Teams are balanced automatically (bots and humans fill the smaller team).
+- No friendly fire: your shots pass through teammates. Teammates are always marked on the minimap and
+  have coloured name tags; soldiers wear their team colour.
+- Spawns: in the city, Red starts in the west half and Blue in the east; in the tower, Red in the west
+  wing and Blue in the east wing (any floor). Spawns avoid enemies.
+- HUD: team scores and the clock at the top, a two-column team scoreboard on Tab, team-coloured kill feed.
+
 ## Modes
 
 - **Explore**: the brief's X-ray look (translucent walls, faint floors above/below). PgUp/PgDn jumps floors, V toggles walls.
-- **Battle**: free-for-all against 2–8 bots. Walls are solid here, so X-Ray actually matters.
+- **Battle**: free-for-all or team deathmatch against 2–8 bots. Walls are solid here, so X-Ray actually matters.
   Bots patrol the whole building (they walk the stairs and ride the lift), react to sight and gunfire,
   strafe in fights, chase last-known positions and use their own powers.
 
@@ -105,12 +133,16 @@ an `onUse` for an instant effect). The HUD picks new powers up automatically.
 ## Layout of the code
 
 ```
-src/game/layout/   plan.js (floor programme) · process.js (trim, doors, walls, furniture, reachability) · stairs.js
-src/game/world/    world.js (ground, collision, door nudge, raycasts) · nav.js (A* grid for bots)
+src/game/maps.js   map registry (tower, city), modes and teams; worlds are built once and shared
+src/game/layout/   plan.js (tower programme) · process.js (trim, doors, walls, furniture) · city.js (city layout)
+                   stairs.js · grid.js (reachability grids of any size)
+src/game/world/    base.js (collision, door nudge, raycasts, spawns) · world.js (tower) · city.js (city)
+                   nav.js (A* grid per storey, split into connected areas, for bots)
 src/game/actors/   body.js (shared physics) · bot.js (AI) · powers.js · characters.js
 src/game/sim.js    game rules without rendering: shooting, damage, lift rides, respawns
 src/game/engine.js Three.js scene, input, first-person camera, labels, minimap, HUD feed
-src/game/render/   merged-box geometry, scene builder, figures, 2D plan
+src/game/render/   realScene.js (tower) · cityScene.js (city + its X-ray) · materials, textures, kit, guns,
+                   humanoids, first-person arms, effects, 2D plan
 ```
 
 ## Performance
@@ -126,9 +158,10 @@ npm run build
 PORT=8090 npm start        # serves the game + multiplayer on http://localhost:8090
 ```
 
-Open the page, type a name and a room code, press **Join room** and share the invite link
-(`/?room=<code>`). Everyone in the same room code plays the same match; whoever opens a room picks
-how many bots join it. Each player moves themselves, while the server decides health, kills, respawns
+Open the page, type a name and a room code, press **Join** and share the invite link
+(`/?room=<code>`). Everyone in the same room code plays the same match. Whoever opens a room picks its
+**map, mode** and number of bots; anyone who joins later loads that map automatically (the Online tab
+shows what a room is playing, from `GET /api/room?code=<code>`). Each player moves themselves, while the server decides health, kills, respawns
 and bot behaviour (`server/server.js`).
 
 To let friends outside your network in, put a public HTTPS address in front of the port, e.g.
