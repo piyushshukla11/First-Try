@@ -1,0 +1,202 @@
+// Phaseline multiplayer server: serves the built game (dist/) and runs one match per room.
+// Clients own their own movement; the server owns health, kills, respawns and the bots.
+//   npm run build && npm start      -> http://localhost:8080
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { World } from '../src/game/world/world.js';
+import { Nav } from '../src/game/world/nav.js';
+import { GameSim } from '../src/game/sim.js';
+import { Actor } from '../src/game/actors/actor.js';
+import { PLAYER_CHARACTER } from '../src/game/actors/characters.js';
+import { WEAPONS, maxShotDamage } from '../src/game/actors/weapons.js';
+
+const PORT = +(process.env.PORT || 8080);
+const MAX_PLAYERS = 6;
+const TICK = 1 / 30;
+const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
+const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
+const ACCENTS = ['#f5f5f5', '#d4d4d4', '#bdbdbd', '#a3a3a3', '#e5e5e5', '#8f8f8f'];
+
+const t0 = Date.now();
+const world = new World();
+const nav = new Nav(world);
+console.log(`building generated in ${Date.now() - t0} ms`);
+
+// ---------------------------------------------------------------- static files
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let file = path.normalize(path.join(DIST, decodeURIComponent(url.pathname)));
+  if (!file.startsWith(DIST)) {
+    res.writeHead(403).end();
+    return;
+  }
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
+  if (!fs.existsSync(file)) {
+    res.writeHead(500).end('Run "npm run build" first.');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' });
+  fs.createReadStream(file).pipe(res);
+});
+
+// ---------------------------------------------------------------- rooms
+const rooms = new Map();
+const r2 = (v) => Math.round(v * 100) / 100;
+
+class Room {
+  constructor(code, bots) {
+    this.code = code;
+    this.sim = new GameSim(world, nav, { localPlayer: false });
+    this.sim.setBattle(true, Math.max(0, Math.min(8, bots | 0)));
+    this.clients = new Map(); // ws -> actor
+    this.events = [];
+    this.tickN = 0;
+    this.timer = setInterval(() => this.tick(), TICK * 1000);
+    console.log(`room "${code}" opened with ${this.sim.bots.length} bots`);
+  }
+
+  join(ws, name) {
+    if (this.clients.size >= MAX_PLAYERS) {
+      ws.send(JSON.stringify({ t: 'full', max: MAX_PLAYERS }));
+      ws.close();
+      return null;
+    }
+    const used = new Set([...this.clients.values()].map((a) => a.name));
+    let nm = (String(name || 'Player').replace(/[^\w .-]/g, '').trim() || 'Player').slice(0, 16);
+    while (used.has(nm)) nm = `${nm}+`;
+    const a = new Actor({ ...PLAYER_CHARACTER, name: nm, accent: ACCENTS[this.clients.size % ACCENTS.length] }, true);
+    a.remote = true;
+    a.ws = ws;
+    this.sim.addRemote(a);
+    this.sim.spawn(a);
+    this.clients.set(ws, a);
+    ws.send(JSON.stringify({ t: 'welcome', id: a.id, name: nm, room: this.code, spawn: this.spawnMsg(a), max: MAX_PLAYERS }));
+    this.events.push({ k: 'join', name: nm });
+    console.log(`[${this.code}] ${nm} joined (${this.clients.size}/${MAX_PLAYERS})`);
+    return a;
+  }
+
+  leave(ws) {
+    const a = this.clients.get(ws);
+    if (!a) return;
+    this.clients.delete(ws);
+    this.sim.removeRemote(a);
+    this.events.push({ k: 'leave', name: a.name });
+    console.log(`[${this.code}] ${a.name} left (${this.clients.size}/${MAX_PLAYERS})`);
+    if (!this.clients.size) {
+      clearInterval(this.timer);
+      rooms.delete(this.code);
+      console.log(`room "${this.code}" closed`);
+    }
+  }
+
+  spawnMsg(a) {
+    return { x: r2(a.x), y: r2(a.body.y), z: r2(a.z), yaw: r2(a.yaw) };
+  }
+
+  onMessage(a, m) {
+    const sim = this.sim;
+    if (m.t === 's') {
+      if (!a.alive) return;
+      if (![m.x, m.y, m.z, m.yaw].every(Number.isFinite)) return;
+      Object.assign(a.body, { x: m.x, y: m.y, z: m.z });
+      a.yaw = m.yaw;
+      a.pitch = m.pitch || 0;
+      a.moving = m.mv || 0;
+      a.flags = { ph: !!m.ph, xr: !!m.xr };
+      a.powers.cloak.until = m.cl ? sim.now + 0.5 : 0;
+    } else if (m.t === 'shot') {
+      if (!a.alive || !m.o || !m.e) return;
+      const ends = (Array.isArray(m.e) ? m.e : [m.e]).slice(0, 4).filter((p) => p && [p.x, p.y, p.z].every(Number.isFinite));
+      if (![m.o.x, m.o.y, m.o.z].every(Number.isFinite) || !ends.length) return;
+      this.events.push({ k: 'shot', by: a.id, o: m.o, e: ends, w: WEAPONS[m.w] ? m.w : 'rifle' });
+      a.powers.cloak.until = 0;
+      const L = world.floorOf(a.body.y);
+      for (const b of sim.bots) if (b.alive && Math.hypot(b.x - a.x, b.z - a.z) < 24) b.brain.hear(a.x, a.z, L, sim.now);
+    } else if (m.t === 'hit') {
+      const target = sim.actors.find((o) => o.id === m.id);
+      if (!a.alive || !target || !target.alive || target === a) return;
+      const w = WEAPONS[m.w];
+      if (!w) return;
+      if (Math.hypot(target.x - a.x, target.body.y - a.body.y, target.z - a.z) > w.range + 5) return;
+      // no faster than the weapon can fire, and no more than one shot can do
+      a.lastHit ??= new Map();
+      const last = a.lastHit.get(target.id) ?? -99;
+      if (sim.now - last < w.interval * 0.6) return;
+      a.lastHit.set(target.id, sim.now);
+      sim.damage(target, a, Math.max(0, Math.min(maxShotDamage(m.w), +m.dmg || 0)), !!m.head, m.w);
+    }
+  }
+
+  tick() {
+    const sim = this.sim;
+    sim.update(TICK);
+    for (const e of sim.drainEvents()) {
+      if (e.type === 'shot' && !e.shooter.remote) this.events.push({ k: 'shot', by: e.shooter.id, o: e.from, e: e.to, w: e.weapon, q: e.quiet ? 1 : 0 });
+      else if (e.type === 'damage') this.events.push({ k: 'dmg', to: e.target.id, from: e.attacker?.id ?? null, amt: Math.round(e.amount) });
+      else if (e.type === 'kill') this.events.push({ k: 'kill', victim: e.target.name, vid: e.target.id, killer: e.attacker?.name || null, kid: e.attacker?.id ?? null, head: !!e.head, w: e.weapon || null });
+      else if (e.type === 'respawn') this.events.push({ k: 'respawn', id: e.actor.id, ...this.spawnMsg(e.actor) });
+    }
+    if (++this.tickN % SNAP_EVERY) return;
+    const a = sim.actors.map((o) => [
+      o.id,
+      o.name,
+      o.remote ? 'human' : o.char.id,
+      r2(o.x),
+      r2(o.body.y),
+      r2(o.z),
+      r2(o.yaw),
+      Math.ceil(o.health),
+      o.alive ? 1 : 0,
+      sim.isCloaked(o) ? 1 : 0,
+      r2(o.moving || 0),
+      o.kills,
+      o.deaths,
+      o.char.accent,
+    ]);
+    for (const e of this.events) {
+      if (e.k === 'shot') {
+        const rp = (p) => ({ x: r2(p.x), y: r2(p.y), z: r2(p.z) });
+        e.o = rp(e.o);
+        e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
+      }
+    }
+    const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size });
+    this.events = [];
+    for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);
+  }
+}
+
+// ---------------------------------------------------------------- sockets
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
+wss.on('connection', (ws) => {
+  let room = null;
+  let me = null;
+  ws.on('message', (data) => {
+    let m;
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (m.t === 'join' && !room) {
+      const code = (String(m.room || 'halden').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'halden').slice(0, 24);
+      room = rooms.get(code);
+      if (!room) {
+        room = new Room(code, m.bots ?? 0);
+        rooms.set(code, room);
+      }
+      me = room.join(ws, m.name);
+      if (!me) room = rooms.get(code) && room.clients.size ? room : null;
+      return;
+    }
+    if (room && me) room.onMessage(me, m);
+  });
+  ws.on('close', () => room?.leave(ws));
+});
+
+server.listen(PORT, () => console.log(`Phaseline server on http://localhost:${PORT}`));

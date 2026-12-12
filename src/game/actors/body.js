@@ -1,0 +1,39 @@
+// Character physics shared by the player and the bots: circle vs walls with sliding,
+// door-frame nudging, step-following ground (stairs), gravity and jumping.
+import { RADIUS } from '../constants.js';
+
+export const GRAVITY = 22;
+export const JUMP_V = 6.2;
+
+export function makeBody(x, y, z) {
+  return { x, y, z, vy: 0, grounded: true, phase: false };
+}
+
+export function stepBody(world, b, vx, vz, dt) {
+  b.x += vx * dt;
+  b.z += vz * dt;
+  if (!b.phase) world.doorNudge(b, vx, vz, dt);
+  world.collide(b, RADIUS, b.phase);
+  const g = world.ground(b.x, b.z, b.y);
+  if (b.grounded && b.vy <= 0 && g >= b.y - 0.55) {
+    b.y = g;
+    b.vy = 0;
+  } else {
+    b.grounded = false;
+    b.vy -= GRAVITY * dt;
+    b.y += b.vy * dt;
+    const g2 = world.ground(b.x, b.z, Math.max(b.y, g));
+    if (b.y <= g2) {
+      b.y = g2;
+      b.vy = 0;
+      b.grounded = true;
+    }
+  }
+}
+
+export function jump(b) {
+  if (!b.grounded) return false;
+  b.vy = JUMP_V;
+  b.grounded = false;
+  return true;
+}
