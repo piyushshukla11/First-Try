@@ -6,7 +6,7 @@
 // (a team-wide X-Ray, an ultimate): those go in actor.fx[effect] = until, and `active()` checks both.
 export const POWERS = {
   // Lumen: recon
-  xray: { name: 'X-Ray', duration: 7, cooldown: 16, desc: 'Walls turn see-through; every fighter nearby is outlined, even cloaked ones.' },
+  xray: { name: 'X-Ray', duration: 7, cooldown: 16, desc: 'Walls turn see-through; every fighter nearby is outlined (but not invisible ones).' },
   pulse: { name: 'Pulse', duration: 0, cooldown: 14, range: 30, reveal: 4, desc: 'Sonar: every enemy within 30 m is revealed to your team for 4 s.' },
   overwatch: { name: 'Overwatch', ult: true, duration: 0, effect: 6, desc: 'Your whole team gets X-Ray for 6 s.' },
   // Shade: infiltrator

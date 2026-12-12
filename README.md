@@ -228,7 +228,7 @@ stairs · Click fire · right-click aim · R reload · 5–9 / wheel guns · 1�
 
 | Key | Power | Effect |
 | --- | --- | --- |
-| 1 | X-Ray | 7 s: walls turn see-through, every fighter within 40 m is outlined, cloaked ones included |
+| 1 | X-Ray | 7 s: walls turn see-through, every fighter within 40 m is outlined, except invisible ones |
 | 2 | Phase | 4 s: walk through interior walls and furniture (not the facade); ends on the nearest free spot |
 | 3 | Blink | Skip up to 8 m forward past any barrier, onto free floor |
 | 4 | Cloak | 6 s invisible; firing breaks it; bots only notice you within 2.5 m |

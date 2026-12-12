@@ -620,7 +620,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       h.update(dt, { speed: a.riding ? 0 : a.moving || 0, pitch: a.pitch || 0, alive: a.alive, now: performance.now() / 1000, crouch: !!a.crouch });
       const cloaked = a.alive && sim.isCloaked(a, now);
       h.setOpacity(cloaked ? (a.isPlayer ? 0.25 : 0.06 + 0.04 * Math.sin(now * 20)) : 1);
-      h.setGhost(a.alive && !a.isPlayer && ((xr && Math.hypot(a.x - player.x, a.z - player.z) < 40) || sim.spottedFor(player, a, now)));
+      h.setGhost(a.alive && !a.isPlayer && ((xr && !cloaked && Math.hypot(a.x - player.x, a.z - player.z) < 40) || sim.spottedFor(player, a, now))); // X-Ray misses the invisible
       h.ring.visible = S.view === 'overview' && a.alive;
     }
   }
@@ -638,7 +638,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         continue;
       }
       const near = Math.abs(b.body.y - player.body.y) < dyMax && Math.hypot(b.x - player.x, b.z - player.z) < range;
-      const vis = b.alive && near && ((xr && Math.hypot(b.x - player.x, b.z - player.z) < 40) || (!sim.isCloaked(b) && sim.los(player, b)));
+      const vis = b.alive && near && !sim.isCloaked(b) && ((xr && Math.hypot(b.x - player.x, b.z - player.z) < 40) || sim.los(player, b));
       S.seen.set(b, vis);
     }
   }

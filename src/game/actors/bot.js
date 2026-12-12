@@ -210,7 +210,7 @@ export class BotBrain {
       const d = Math.hypot(dx, dz);
       const known = xr || g.spottedFor(a, o, now); // seen through walls (X-Ray, or a teammate's Pulse)
       if (d > (known ? 32 : 40)) continue;
-      if (g.isCloaked(o, now) && d > 2.5 && !xr) continue;
+      if (g.isCloaked(o, now) && d > 2.5 && !g.spottedFor(a, o, now)) continue; // X-Ray doesn't show the invisible; a Pulse does
       const los = g.los(a, o);
       if (!known) {
         if (!los) continue;

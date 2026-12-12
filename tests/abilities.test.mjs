@@ -158,6 +158,24 @@ ok(HEROES.length === 6 && HEROES.every((h) => h.abilities.length === 2 && POWERS
   ok(sim.walls.length === 1, 'a replayed Barrier raises the same wall');
 }
 
+{
+  // invisibility beats X-Ray (a bot with X-Ray can't pick out a cloaked enemy), but not a Pulse
+  const { sim, you, e1, as, put } = scene();
+  as(you, 'magpie');
+  as(e1, 'lumen');
+  put(e1, 0, -20, Math.PI); // 8 m north of you, facing you
+  sim.useAbility(e1, 'xray');
+  e1.brain.perceive(sim.now);
+  ok(e1.brain.target === you, 'a bot with X-Ray sees you when you are not invisible');
+  e1.brain.target = null;
+  sim.useAbility(you, 'cloak');
+  e1.brain.perceive(sim.now);
+  ok(e1.brain.target !== you, 'X-Ray does not show an invisible enemy');
+  you.spotted = { until: sim.now + 3, by: sim.sideOf(e1) };
+  e1.brain.perceive(sim.now);
+  ok(e1.brain.target === you, 'a Pulse still does');
+}
+
 // grenades and loadouts
 {
   const { sim, you, mate, e1, put, run } = scene();
