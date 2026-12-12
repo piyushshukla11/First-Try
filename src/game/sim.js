@@ -163,7 +163,8 @@ export class GameSim {
 
   fireRay(shooter, o, d, dmgBody, dmgHead, weapon = 'rifle', quiet = false) {
     const maxT = WEAPONS[weapon]?.range ?? 90;
-    let tHit = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, maxT);
+    const wh = this.world.raycastHit(o.x, o.y, o.z, d.x, d.y, d.z, maxT);
+    let tHit = wh.t;
     let hit = null;
     let head = false;
     for (const a of this.actors) {
@@ -176,7 +177,8 @@ export class GameSim {
       }
     }
     const end = { x: o.x + d.x * tHit, y: o.y + d.y * tHit, z: o.z + d.z * tHit };
-    this.events.push({ type: 'shot', shooter, from: o, to: end, hit: !!hit, weapon, quiet });
+    const surface = !hit && tHit < maxT ? { x: wh.nx, y: wh.ny, z: wh.nz } : null;
+    this.events.push({ type: 'shot', shooter, from: o, to: end, hit: !!hit, weapon, quiet, normal: surface });
     if (shooter.powers.cloak) {
       cancel(shooter, 'cloak', this.now);
       shooter.revealUntil = this.now + 0.8;

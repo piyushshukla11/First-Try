@@ -166,3 +166,5 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin: 0 1px; b
 .scope i { position: absolute; background: rgba(0, 0, 0, 0.9); }
 .scope .h { left: 0; right: 0; top: 50%; height: 1px; }
 .scope .v { top: 0; bottom: 0; left: 50%; width: 1px; }
+
+.reddot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 6px #ff3b3b; z-index: 10; pointer-events: none; }

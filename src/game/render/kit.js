@@ -119,6 +119,40 @@ export class Kit {
     }
   }
 
+  // horizontal cylinder along z (gun barrels, rails), from z0 to z1
+  cylZ(mat, cx, cy, z0, z1, r, seg = 10) {
+    const p = this.#p(mat);
+    const base = p.vcount;
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      p.pos.push(cx + c * r, cy + s * r, z0, cx + c * r, cy + s * r, z1);
+      p.nrm.push(c, s, 0, c, s, 0);
+      p.uv.push(i / seg, z0, i / seg, z1);
+    }
+    for (let i = 0; i < seg; i++) {
+      const k = base + i * 2;
+      p.idx.push(k, k + 3, k + 1, k, k + 2, k + 3);
+    }
+    for (const [z, nz] of [[z0, -1], [z1, 1]]) {
+      const c0 = p.vcount;
+      p.pos.push(cx, cy, z);
+      p.nrm.push(0, 0, nz);
+      p.uv.push(0, 0);
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        p.pos.push(cx + Math.cos(a) * r, cy + Math.sin(a) * r, z);
+        p.nrm.push(0, 0, nz);
+        p.uv.push(Math.cos(a), Math.sin(a));
+      }
+      for (let i = 0; i < seg; i++) {
+        if (nz > 0) p.idx.push(c0, c0 + i + 1, c0 + i + 2);
+        else p.idx.push(c0, c0 + i + 2, c0 + i + 1);
+      }
+    }
+  }
+
   // merge into one mesh per material
   build(group, { cast = false, receive = true } = {}) {
     const meshes = [];

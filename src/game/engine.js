@@ -6,7 +6,10 @@ import { Nav } from './world/nav.js';
 import { buildScene } from './render/buildScene.js';
 import { buildRealScene } from './render/realScene.js';
 import { createPost } from './render/post.js';
-import { makeFigure, setFigureOpacity } from './render/figures.js';
+import { makeHumanoid } from './render/humanoid.js';
+import { gunMaterials } from './render/guns.js';
+import { createViewmodel } from './render/viewmodel.js';
+import { createEffects } from './render/effects.js';
 import { drawPlan, drawMarker } from './render/plan2d.js';
 import { GameSim, norm } from './sim.js';
 import { WEAPONS, Arsenal, DRAW_TIME } from './actors/weapons.js';
@@ -30,6 +33,7 @@ const LABEL_RANGE = 15;
 export function createGame({ container, overlay, minimap, onHud }) {
   // ------------------------------------------------------------ three setup
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.info.autoReset = false; // count the whole frame across all passes
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.82;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -49,7 +53,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const real = buildRealScene(world, scene, renderer);
   const vis = buildScene(world, scene); // the see-through blueprint look (X-Ray, V in Explore)
   vis.shell.shell.visible = false;
-  const post = createPost(renderer, scene, camera);
+  // first-person arms + weapon (own render pass) and impact effects
+  const vm = createViewmodel();
+  const fx = createEffects(scene);
+  const post = createPost(renderer, scene, camera, vm);
   const settings = { quality: 'medium', fov: 74, sens: 1, volume: 0.6, invertY: false, labels: false, ...loadSettings() };
   applySettings();
   const sim = new GameSim(world, nav);
@@ -69,37 +76,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
   controls.minDistance = 8;
   controls.enabled = false;
 
-  // viewmodels: one model per weapon, plus a muzzle flash
-  const gun = new THREE.Group();
-  const gunMat = new THREE.MeshLambertMaterial({ color: '#2a2a2a' });
-  const railMat = new THREE.MeshBasicMaterial({ color: '#d4d4d4' });
-  const MODELS = {
-    rifle: [[0.07, 0.09, 0.46, 0, 0, 0], [0.03, 0.02, 0.3, 0, 0.055, -0.04, railMat], [0.05, 0.14, 0.07, 0, -0.09, 0.1], [0.045, 0.12, 0.05, 0, -0.09, -0.06]],
-    smg: [[0.075, 0.1, 0.3, 0, 0, 0.04], [0.04, 0.2, 0.05, 0, -0.13, -0.02], [0.05, 0.13, 0.06, 0, -0.08, 0.13], [0.025, 0.025, 0.12, 0, 0.01, -0.16, railMat]],
-    shotgun: [[0.09, 0.09, 0.5, 0, 0, 0], [0.055, 0.05, 0.36, 0, -0.07, -0.05, railMat], [0.06, 0.14, 0.08, 0, -0.09, 0.17]],
-    sniper: [[0.06, 0.08, 0.7, 0, 0, -0.08], [0.06, 0.06, 0.22, 0, 0.08, 0.02, railMat], [0.05, 0.15, 0.07, 0, -0.1, 0.17], [0.03, 0.09, 0.03, 0, -0.07, -0.05]],
-    pistol: [[0.05, 0.08, 0.2, 0, 0, 0.05], [0.045, 0.14, 0.05, 0, -0.1, 0.12], [0.02, 0.015, 0.16, 0, 0.047, 0.04, railMat]],
-  };
-  const MUZZLE = { rifle: -0.25, smg: -0.24, shotgun: -0.27, sniper: -0.45, pistol: -0.06 };
-  const models = {};
-  for (const [id, parts] of Object.entries(MODELS)) {
-    const g = new THREE.Group();
-    for (const [w, h, d, x, y, z, mat] of parts) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || gunMat);
-      m.position.set(x, y, z);
-      g.add(m);
-    }
-    g.visible = false;
-    gun.add(g);
-    models[id] = g;
-  }
-  gun.position.set(0.15, -0.15, -0.55);
-  gun.scale.setScalar(0.6);
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 }));
-  flash.visible = false;
-  gun.add(flash);
-  gun.visible = false;
-  camera.add(gun);
+
   const arms = new Arsenal();
 
   // ammo crates: 6 per level in corridors, halls and on the roof; refill every reserve, 25 s cooldown
@@ -145,9 +122,9 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const figures = new Map();
   const figureFor = (a) => {
     if (!figures.has(a)) {
-      const f = makeFigure(a.char.accent);
-      if (a.isPlayer) f.userData.ring.material.color.set('#ffffff');
-      scene.add(f);
+      const f = makeHumanoid({ color: a.char.color || a.char.accent || '#9ca3af', gunMats: gunMaterials(), weapon: a.char.weapon || 'rifle' });
+      f.root.userData.h = f;
+      scene.add(f.root);
       figures.set(a, f);
     }
     return figures.get(a);
@@ -251,6 +228,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     } else return;
     const k = SENS * settings.sens * (S.locked ? 1 : 1.6) * (camera.fov / settings.fov); // slower when zoomed
     player.yaw -= dx * k;
+    vm.look(dx, dy);
     player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k * (settings.invertY ? -1 : 1)));
   };
   const onMouseUp = (e) => {
@@ -389,7 +367,8 @@ export function createGame({ container, overlay, minimap, onHud }) {
     audio.shot(arms.cur);
     S.recoil = Math.min(S.recoil + w.recoil, 0.14);
     player.pitch = Math.min(1.45, player.pitch + w.recoil * 0.12); // most kick recovers by itself
-    S.flashUntil = performance.now() + 45;
+    vm.fire(w.recoil * 0.9);
+    fx.flash(vm.muzzleWorld(camera));
   }
 
   function checkCrates() {
@@ -489,20 +468,19 @@ export function createGame({ container, overlay, minimap, onHud }) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
-    gun.visible = S.mode !== 'explore' && player.alive && !S.scoped;
-    for (const [id, m] of Object.entries(models)) m.visible = id === arms.cur;
-    flash.position.set(0, 0.01, MUZZLE[arms.cur]);
     const ads = canAim ? 1 : 0;
     S.ads = (S.ads ?? 0) + (ads - (S.ads ?? 0)) * (1 - Math.exp(-dt * 14));
-    const draw = Math.max(0, (arms.drawUntil - now) / DRAW_TIME);
-    const rl = arms.reloadProgress(now);
-    gun.position.set(
-      0.15 * (1 - S.ads) + Math.sin(S.bob * 0.5) * 0.006 * bobAmt,
-      -0.15 + 0.06 * S.ads + Math.abs(Math.cos(S.bob * 0.5)) * 0.006 * bobAmt - draw * 0.2 - Math.sin(rl * Math.PI) * 0.08,
-      -0.55 + S.recoil * 1.5,
-    );
-    gun.rotation.set(-Math.sin(rl * Math.PI) * 0.7, 0, Math.sin(rl * Math.PI) * 0.3);
-    flash.visible = performance.now() < S.flashUntil;
+    vm.setWeapon(arms.cur);
+    vm.update(dt, {
+      aspect: camera.aspect,
+      fov: Math.min(camera.fov, 70),
+      ads: S.ads,
+      bob: S.bob,
+      moving: bobAmt,
+      draw: Math.max(0, (arms.drawUntil - now) / DRAW_TIME),
+      reload: arms.reloadProgress(now),
+      visible: S.mode !== 'explore' && player.alive && !S.scoped && !player.riding,
+    });
   }
 
   function loadSettings() {
@@ -529,21 +507,30 @@ export function createGame({ container, overlay, minimap, onHud }) {
     return S.mode === 'explore' && S.xrayLook ? 'xray' : 'solid';
   }
 
-  function updateFigures() {
+  function updateFigures(dt) {
     const L = S.view === 'fp' ? levelOf(player) : null;
     const xr = active(player, 'xray', sim.now) && S.view === 'fp';
     const now = sim.now;
     for (const a of sim.actors) {
-      const fig = figureFor(a);
-      const show = a.alive && (a.isPlayer ? S.view !== 'fp' : true) && (L === null || Math.abs(levelOf(a) - L) <= 1);
-      fig.visible = show;
+      const h = figureFor(a);
+      if (a.alive) a.diedAt = null;
+      else if (a.diedAt == null) a.diedAt = now;
+      const corpse = !a.alive && now - a.diedAt < 3;
+      const show = (a.alive || corpse) && (a.isPlayer ? S.view !== 'fp' : true) && (L === null || Math.abs(levelOf(a) - L) <= 1);
+      h.root.visible = show;
       if (!show) continue;
-      fig.position.set(a.x, a.body.y, a.z);
-      fig.rotation.y = a.yaw;
-      const cloaked = sim.isCloaked(a, now);
-      setFigureOpacity(fig, cloaked ? (a.isPlayer ? 0.25 : 0.05 + 0.04 * Math.sin(now * 20)) : 1);
-      fig.userData.ghost.visible = xr && !a.isPlayer && Math.hypot(a.x - player.x, a.z - player.z) < 40;
-      fig.userData.ring.visible = S.view === 'overview';
+      h.root.position.set(a.x, a.body.y, a.z);
+      h.root.rotation.y = a.yaw;
+      h.setWeapon(a.isPlayer ? arms.cur : a.weapon || a.char.weapon || 'rifle');
+      if (a.lastDamageAt !== a.seenDamageAt) {
+        a.seenDamageAt = a.lastDamageAt;
+        h.hit(performance.now() / 1000);
+      }
+      h.update(dt, { speed: a.riding ? 0 : a.moving || 0, pitch: a.pitch || 0, alive: a.alive, now: performance.now() / 1000 });
+      const cloaked = a.alive && sim.isCloaked(a, now);
+      h.setOpacity(cloaked ? (a.isPlayer ? 0.25 : 0.06 + 0.04 * Math.sin(now * 20)) : 1);
+      h.setGhost(a.alive && xr && !a.isPlayer && Math.hypot(a.x - player.x, a.z - player.z) < 40);
+      h.ring.visible = S.view === 'overview' && a.alive;
     }
   }
 
@@ -657,6 +644,11 @@ export function createGame({ container, overlay, minimap, onHud }) {
           const dist = Math.hypot(src.x - player.x, src.z - player.z, src.y - player.body.y);
           audio.shot(e.weapon || 'rifle', dist, Math.abs(world.floorOf(src.y - 1.5) - levelOf(player)));
         }
+        if (e.normal) {
+          fx.hole(e.to, e.normal);
+          if (!e.quiet || Math.random() < 0.3) fx.burst(e.to, e.normal);
+        } else if (e.hit) fx.burst(e.to, { x: 0, y: 0.3, z: 0 }, true);
+        if (e.shooter && e.shooter !== player && !e.quiet) fx.flash(e.from);
         const t = tracers[tracerIdx++ % tracers.length];
         const from = e.shooter === player ? gunMuzzle() : e.from;
         const pos = t.line.geometry.attributes.position;
@@ -685,8 +677,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
   }
 
   function gunMuzzle() {
-    const v = new THREE.Vector3(0.16, -0.14, -0.72);
-    camera.localToWorld(v);
+    const v = vm.muzzleWorld(camera);
     return { x: v.x, y: v.y, z: v.z };
   }
 
@@ -733,6 +724,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       },
       weapons: arms.ids.map((id) => ({ id, name: WEAPONS[id].name, key: WEAPONS[id].key, mag: arms.mag[id], res: arms.res[id], cur: id === arms.cur })),
       scoped: !!S.scoped,
+      ads: (S.ads ?? 0) > 0.7 && !S.scoped,
       dry: tnow - (S.dryAt || -9e9) < 1500 || arms.mag[arms.cur] + arms.res[arms.cur] === 0,
       pickup: tnow - (S.pickupAt || -9e9) < 1200,
       protected: now - (player.spawnedAt ?? -99) < 1.5,
@@ -782,7 +774,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
 
   function dropFigure(a) {
     const fig = figures.get(a);
-    if (fig) scene.remove(fig);
+    if (fig) scene.remove(fig.root);
     figures.delete(a);
   }
 
@@ -853,7 +845,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     const t = performance.now();
     S.netPlayers = m.n;
     const seen = new Set();
-    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent] of m.a) {
+    for (const [id, name, charId, x, y, z, yaw, hp, alive, cloak, moving, kills, deaths, accent, weapon, pitch] of m.a) {
       if (id === myId) {
         player.health = hp;
         player.kills = kills;
@@ -868,7 +860,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       let a = proxies.get(id);
       if (!a) {
         const human = charId === 'human';
-        const ch = human ? { ...PLAYER_CHARACTER, name, accent } : BOT_CHARACTERS.find((c) => c.id === charId) || BOT_CHARACTERS[0];
+        const ch = human ? { ...PLAYER_CHARACTER, name, accent, color: accent } : BOT_CHARACTERS.find((c) => c.id === charId) || BOT_CHARACTERS[0];
         a = new Actor({ ...ch, powers: ['cloak'] });
         a.proxy = true;
         a.human = human;
@@ -886,6 +878,8 @@ export function createGame({ container, overlay, minimap, onHud }) {
       a.alive = !!alive;
       a.powers.cloak.until = cloak ? Infinity : 0;
       a.moving = moving;
+      a.weapon = weapon;
+      a.pitch = pitch || 0;
       a.kills = kills;
       a.deaths = deaths;
     }
@@ -953,6 +947,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       mv: player.moving,
       cl: sim.isCloaked(player) ? 1 : 0,
       ph: active(player, 'phase', sim.now) ? 1 : 0,
+      w: arms.cur,
       xr: active(player, 'xray', sim.now) ? 1 : 0,
     });
   }
@@ -989,9 +984,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
     vis.setStyle(L, look === 'xray' ? 'xray' : 'none');
     vis.shell.shell.visible = look === 'xray';
     updateSeen(dt);
-    updateFigures();
+    updateFigures(dt);
     updateLabels();
     updateCrates(t);
+    fx.update(dt);
     S.hudT -= dt;
     if (S.hudT <= 0) {
       S.hudT = 0.1;
@@ -1002,6 +998,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       S.mapT = 0.08;
       updateMinimap();
     }
+    renderer.info.reset();
     post.render();
   }
 
@@ -1029,7 +1026,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     if (v !== 'fp' && document.pointerLockElement === canvas) document.exitPointerLock();
     controls.enabled = v === 'overview';
     if (v === 'overview') {
-      gun.visible = false;
+      vm.update(0, { aspect: camera.aspect, fov: 60, ads: 0, bob: 0, moving: 0, draw: 0, reload: 0, visible: false });
       camera.fov = 50;
       camera.rotation.set(0, 0, 0);
       camera.position.set(78, 62, 92);
@@ -1051,7 +1048,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     S.botCount = botCount;
     for (const [a, fig] of figures) {
       if (!a.isPlayer) {
-        scene.remove(fig);
+        scene.remove(fig.root);
         figures.delete(a);
       }
     }

@@ -102,7 +102,8 @@ export default function GameView({ view, setView, onReady }) {
           )}
 
           {/* crosshair */}
-          <div className={`crosshair ${h.hit ? 'hit' : ''} ${h.hit && h.headHit ? 'head' : ''} ${h.scoped ? 'hidden' : ''}`}>
+          {h.ads && <div className="reddot" />}
+          <div className={`crosshair ${h.hit ? 'hit' : ''} ${h.hit && h.headHit ? 'head' : ''} ${h.scoped || h.ads ? 'hidden' : ''}`}>
             <i />
             <i />
             <i />

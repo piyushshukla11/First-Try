@@ -13,7 +13,7 @@ export const QUALITY = {
   high: { ratio: 1.5, shadows: true, shadowSize: 2048, ao: true, bloom: true, msaa: 4, fxaa: false },
 };
 
-export function createPost(renderer, scene, camera) {
+export function createPost(renderer, scene, camera, vm) {
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);
   const render = new RenderPass(scene, camera);
@@ -25,6 +25,13 @@ export function createPost(renderer, scene, camera) {
   const fxaa = new FXAAPass();
   composer.addPass(render);
   composer.addPass(ao);
+  if (vm) {
+    // first-person weapon on top, with its own depth so it never sinks into walls
+    const vmPass = new RenderPass(vm.scene, vm.camera);
+    vmPass.clear = false;
+    vmPass.clearDepth = true;
+    composer.addPass(vmPass);
+  }
   composer.addPass(bloom);
   composer.addPass(output);
   composer.addPass(fxaa);

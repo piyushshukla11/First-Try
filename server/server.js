@@ -18,7 +18,7 @@ const MAX_PLAYERS = 6;
 const TICK = 1 / 30;
 const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-const ACCENTS = ['#f5f5f5', '#d4d4d4', '#bdbdbd', '#a3a3a3', '#e5e5e5', '#8f8f8f'];
+const ACCENTS = ['#38bdf8', '#f472b6', '#facc15', '#4ade80', '#fb923c', '#c084fc'];
 
 const t0 = Date.now();
 const world = new World();
@@ -68,7 +68,9 @@ class Room {
     const used = new Set([...this.clients.values()].map((a) => a.name));
     let nm = (String(name || 'Player').replace(/[^\w .-]/g, '').trim() || 'Player').slice(0, 16);
     while (used.has(nm)) nm = `${nm}+`;
-    const a = new Actor({ ...PLAYER_CHARACTER, name: nm, accent: ACCENTS[this.clients.size % ACCENTS.length] }, true);
+    const used2 = new Set([...this.clients.values()].map((o) => o.char.color));
+    const color = ACCENTS.find((c) => !used2.has(c)) || ACCENTS[0];
+    const a = new Actor({ ...PLAYER_CHARACTER, name: nm, accent: color, color }, true);
     a.remote = true;
     a.ws = ws;
     this.sim.addRemote(a);
@@ -107,6 +109,7 @@ class Room {
       a.yaw = m.yaw;
       a.pitch = m.pitch || 0;
       a.moving = m.mv || 0;
+      if (WEAPONS[m.w]) a.weapon = m.w;
       a.flags = { ph: !!m.ph, xr: !!m.xr };
       a.powers.cloak.until = m.cl ? sim.now + 0.5 : 0;
     } else if (m.t === 'shot') {
@@ -156,7 +159,9 @@ class Room {
       r2(o.moving || 0),
       o.kills,
       o.deaths,
-      o.char.accent,
+      o.char.color || o.char.accent,
+      o.weapon || o.char.weapon || 'rifle',
+      r2(o.pitch || 0),
     ]);
     for (const e of this.events) {
       if (e.k === 'shot') {

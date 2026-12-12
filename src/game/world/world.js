@@ -172,8 +172,14 @@ export class World {
     }
   }
 
-  // First hit along a ray against walls, furniture, facade and slabs. Returns distance or Infinity.
+  // First hit along a ray against walls, furniture, facade and slabs. Returns distance (maxT if nothing).
   raycast(ox, oy, oz, dx, dy, dz, maxT) {
+    return this.raycastHit(ox, oy, oz, dx, dy, dz, maxT).t;
+  }
+
+  // Same, plus the surface normal of what was hit (for bullet holes).
+  raycastHit(ox, oy, oz, dx, dy, dz, maxT) {
+    const hit = { t: maxT, nx: 0, ny: 0, nz: 0 };
     let best = maxT;
     const y1 = oy + dy * maxT;
     const fa = this.floorOf(Math.min(oy, y1)) - 1;
@@ -181,7 +187,18 @@ export class World {
     for (let L = Math.max(0, fa); L <= Math.min(this.roof, fb); L++) {
       for (const b of this.floors[L].colliders) {
         const t = rayBox(ox, oy, oz, dx, dy, dz, b, best);
-        if (t < best) best = t;
+        if (t < best) {
+          best = t;
+          // which face: the axis whose slab entry set t
+          const px = ox + dx * t;
+          const py = oy + dy * t;
+          const pz = oz + dz * t;
+          const dists = [Math.abs(px - b.x0), Math.abs(px - b.x1), Math.abs(py - b.y0), Math.abs(py - b.y1), Math.abs(pz - b.z0), Math.abs(pz - b.z1)];
+          const k = dists.indexOf(Math.min(...dists));
+          hit.nx = k === 0 ? -1 : k === 1 ? 1 : 0;
+          hit.ny = k === 2 ? -1 : k === 3 ? 1 : 0;
+          hit.nz = k === 4 ? -1 : k === 5 ? 1 : 0;
+        }
       }
     }
     // slabs (and the ground)
@@ -193,10 +210,16 @@ export class World {
         const x = ox + dx * t;
         const z = oz + dz * t;
         const inPlate = x > -HX && x < HX && z > -HZ && z < HZ;
-        if (L === 0 || (inPlate && !STAIRS.some((st) => inHole(st, x, z)))) best = t;
+        if (L === 0 || (inPlate && !STAIRS.some((st) => inHole(st, x, z)))) {
+          best = t;
+          hit.nx = 0;
+          hit.nz = 0;
+          hit.ny = dy < 0 ? 1 : -1;
+        }
       }
     }
-    return best;
+    hit.t = best;
+    return hit;
   }
 
   isFree(level, x, z) {

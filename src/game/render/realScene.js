@@ -304,7 +304,7 @@ export function buildRealScene(world, scene, renderer) {
       const gz = Math.round(pz / 6) * 6;
       const offs = [[0, 0], [6, 0], [0, 6], [6, 6]];
       fills.forEach((l, i) => {
-        l.visible = !all && level < world.roof;
+        l.intensity = !all && level < world.roof ? 3.2 : 0; // keep the light count fixed (no shader recompiles)
         l.position.set(gx + offs[i][0] - 3, by, gz + offs[i][1] - 3);
       });
     },
