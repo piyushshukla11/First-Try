@@ -386,3 +386,9 @@ td.ping { font-size: 11px; padding-left: 10px; }
   .herocard { padding: 6px 8px; }
   .topleft .brand { display: none; }
 }
+/* end-of-match awards */
+.awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 8px 0; }
+.award { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); }
+.award b { font-size: 14px; }
+.award.you { border-color: #fde68a; background: rgba(253, 230, 138, 0.1); }
+.award.you b { color: #fde68a; }

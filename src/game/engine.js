@@ -26,6 +26,7 @@ import { bindingsFor, codeMap, PAD } from './controls.js';
 import { Actor } from './actors/actor.js';
 import { characterFor, heroById } from './actors/characters.js';
 import { createAbilityFx } from './render/abilityFx.js';
+import { awardsFor } from './awards.js';
 
 const WALK = 3.2;
 const RUN = 6.5;
@@ -1220,7 +1221,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         const m = S.match;
         if (!m) return null;
         const lead = [...sim.actors].sort((a, b) => b.kills - a.kills)[0];
-        return { mode: sim.mode, limit: m.limit, ts: sim.teams ? [...sim.teamScore] : null, winnerTeam: m.winnerTeam ?? null, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
+        return { mode: sim.mode, limit: m.limit, ts: sim.teams ? [...sim.teamScore] : null, winnerTeam: m.winnerTeam ?? null, left: Math.max(0, m.endsAt - sim.now), over: m.over, winner: m.winner, youWon: m.youWon, awards: m.awards ? m.awards.map((w) => ({ ...w, you: w.actorId === player.id })) : null, lead: lead ? { name: lead.name, k: lead.kills, you: lead === player } : null };
       })(),
     });
   }
@@ -1392,6 +1393,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         over: m.m.over,
         winner: tdm && m.m.winnerTeam != null ? `${TEAMS[m.m.winnerTeam].name} team` : m.m.winner,
         youWon: tdm ? m.m.winnerTeam != null && m.m.winnerTeam === player.team : m.m.winnerId === myId,
+        awards: m.m.awards ? m.m.awards.map((w) => ({ ...w, you: w.actorId === myId })) : null,
         restartIn: m.m.restartIn,
         lead: lead ? { name: lead[1], k: lead[11], you: lead[0] === myId } : null,
       };
@@ -1586,6 +1588,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       S.firing = false;
       audio.sfx(m.youWon ? 'kill' : 'death');
       if (document.pointerLockElement === canvas) document.exitPointerLock();
+      m.awards = awardsFor(sim.actors);
       finishTally(true, m.youWon);
       return;
     }
@@ -1597,6 +1600,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       S.firing = false;
       audio.sfx(m.youWon ? 'kill' : 'death');
       if (document.pointerLockElement === canvas) document.exitPointerLock();
+      m.awards = awardsFor(sim.actors);
       finishTally(true, m.youWon);
     }
   }

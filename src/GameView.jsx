@@ -1080,6 +1080,19 @@ export default function GameView({ view, setView, onReady }) {
                   </tbody>
                 </table>
                 )}
+                {h.match.awards?.length > 0 && (
+                  <div className="awards">
+                    {h.match.awards.map((w) => (
+                      <div key={w.id} className={`award ${w.you ? 'you' : ''}`}>
+                        <span className="small muted">{w.title.toUpperCase()}</span>
+                        <b>{w.you ? 'You' : w.name}</b>
+                        <span className="small mono">
+                          {w.value} {w.unit}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {h.result && (
                   <div className="xpgain">
                     <div className="row">

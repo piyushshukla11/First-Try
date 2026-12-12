@@ -202,6 +202,7 @@ try {
   await V.ready;
   await V.until(() => V.last?.m?.vote, 8000);
   const vote = V.last?.m?.vote;
+  ok(Array.isArray(V.last?.m?.awards), 'the final snapshot carries the match awards');
   ok(vote?.options?.length === 3 && vote.options[0].map === 'city' && vote.options[0].mode === 'ffa', 'when a match ends, three choices are offered (the first is the same again)');
   V.send({ t: 'vote', i: 1 });
   await V.until(() => V.mapchange, 8000);

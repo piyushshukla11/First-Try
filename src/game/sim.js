@@ -7,6 +7,7 @@ import { botCharacter, characterFor, DEFAULT_HERO, powersOf, heroById } from './
 import { POWERS, active, trigger, cancel, grant, newPowerState, ULT_MAX, ULT_GAIN } from './actors/powers.js';
 import { makeBody, stepBody } from './actors/body.js';
 import { WEAPONS, GRENADES } from './actors/weapons.js';
+import { newStats } from './awards.js';
 
 const BOT_DAMAGE_SCALE = 0.45; // bots hit softer than players so fights stay fair
 // ...except with the sniper, whose slow shots would otherwise make sniper bots harmless
@@ -120,6 +121,7 @@ export class GameSim {
       a.kills = 0;
       a.deaths = 0;
       a.health = 100;
+      a.stats = newStats();
     }
     if (on && mode === 'hunt') this.makeHunter();
   }
@@ -371,7 +373,10 @@ export class GameSim {
     if (this.now - (target.spawnedAt ?? -99) < SPAWN_PROTECTION) return;
     if (active(target, 'fortify', this.now)) amount *= 0.6;
     amount = Math.min(amount, target.health);
-    if (attacker && attacker !== target) attacker.ult = Math.min(ULT_MAX, (attacker.ult ?? 0) + amount * ULT_GAIN.damage);
+    if (attacker && attacker !== target) {
+      attacker.ult = Math.min(ULT_MAX, (attacker.ult ?? 0) + amount * ULT_GAIN.damage);
+      (attacker.stats ??= newStats()).dmg += amount;
+    }
     target.health -= amount;
     target.lastDamageAt = this.now;
     this.events.push({ type: 'damage', target, attacker, amount, head });
@@ -381,7 +386,13 @@ export class GameSim {
       target.alive = false;
       target.riding = null;
       target.deaths++;
+      (target.stats ??= newStats()).streak = 0;
       if (attacker && attacker !== target) {
+        const st = (attacker.stats ??= newStats());
+        st.streak++;
+        st.best = Math.max(st.best, st.streak);
+        if (head) st.head++;
+        if (this.mode === 'hunt' && target === this.hunter) st.hunters++;
         attacker.kills++;
         attacker.ult = Math.min(ULT_MAX, (attacker.ult ?? 0) + ULT_GAIN.kill);
         if (this.mode === 'tdm' && attacker.team != null) this.teamScore[attacker.team]++;
@@ -787,6 +798,7 @@ export class GameSim {
           a.captures = (a.captures || 0) + 1;
           a.ult = Math.min(ULT_MAX, (a.ult ?? 0) + 30);
           this.events.push({ type: 'flag', what: 'captured', flag: enemy, actor: a });
+          (a.stats ??= newStats()).flags++;
         }
       }
     }

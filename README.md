@@ -150,6 +150,13 @@ Bots play the same characters and use their abilities. Online, the server applie
 healing, walls) and relays them so every player sees the same walls, decoys and fields.
 `tests/abilities.test.mjs` checks each ability does what it says.
 
+## Awards
+
+When a match ends the results card hands out up to four awards from the match's stats (`src/game/awards.js`):
+Flag runner (most captures), Hunter slayer (most Hunters taken down), Rampage (best kill streak, 3+),
+Sharpshooter (most headshots, 2+), Heavy hitter (most damage) and Untouchable (fewest deaths with 3+
+kills). Offline the game works them out; online the server does and sends them with the final scores.
+
 ## Phones and tablets
 
 On a touch screen (no mouse), tapping Play/Resume starts touch controls instead of capturing the mouse:
