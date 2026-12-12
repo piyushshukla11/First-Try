@@ -75,6 +75,7 @@ export function makeMaterials() {
     plant: plain('#3f6b3a', { roughness: 0.8 }),
     soil: plain('#3a2c20', { roughness: 1 }),
     water: new THREE.MeshStandardMaterial({ color: '#2a8aa8', roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.8 }),
+    sea: new THREE.MeshStandardMaterial({ color: '#1c4a5c', roughness: 0.18, metalness: 0.15 }),
     mirror: plain('#c9d3dc', { roughness: 0.02, metalness: 1 }),
     hvac: textured('brushed', 1, { roughness: 0.5, metalness: 0.6, color: '#9aa0a6' }),
     // shell / exterior

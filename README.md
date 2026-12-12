@@ -1,9 +1,11 @@
 # Phaseline
 
-A first-person arena shooter with powers (React + Three.js). Two maps: **Halden Tower**, a fully
-walkable nine-level glass tower, and **Kessler District**, a city block with streets, shops you can
-walk into and rooftops. Six characters, each with two abilities and an ultimate: see through walls,
-phase through them, raise barriers, leap onto roofs, heal the team. Play free-for-all, team deathmatch, domination or capture the flag, against bots or online with up to 6 friends.
+A first-person arena shooter with powers (React + Three.js). Three maps: **Halden Tower**, a fully
+walkable nine-level glass tower; **Kessler District**, a city block with streets, shops you can
+walk into and rooftops; and **Gullhaven Docks**, a harbour quay with cranes and container stacks.
+Six characters, each with two abilities and an ultimate: see through walls, phase through them, raise
+barriers, leap onto roofs, heal the team. Play free-for-all, team deathmatch, domination, capture the
+flag or hunt, against bots or online with up to 6 friends.
 
 ```bash
 npm install
@@ -77,6 +79,19 @@ visit after that takes about a minute to wake up.
   can tour every roof, and team spawns are on the right side.
 - Bots plan across separate rooftops: a breadth-first search over (storey, area) nodes picks which
   stairs to take (down one building, across the street, up another).
+
+## Gullhaven Docks (the harbour map)
+
+- 120 × 88 m: the quay along the north edge under two gantry cranes, with open water and ships beyond;
+  the haul road; a container yard stacked one and two high into lanes around an open middle; the
+  Ropewalk along the south; Slipway Lane and Beacon Lane between the yard and the two berths.
+- Six buildings you can walk into, each with a stair to its roof: Harbour Master's Office and the Net
+  Loft (Red's west berth), Customs House and the Pump House (Blue's east berth), the Fish Market in the
+  south and Crane Control on the quay. Closed blocks: Cold Store, Sorting Sheds, Grain Silo, Bay 4.
+- Built like the city: the layout is data (`src/game/layout/docks.js`) read by the same world
+  (`CityWorld` takes a map description: spots for spawns, points and flags) and renderer, which draws
+  the ground plan, painted lines, the quay wall and the sea from it. The outdoor-map test and the
+  bot battles run on it too.
 
 ## Hunt
 

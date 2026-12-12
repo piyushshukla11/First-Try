@@ -1,5 +1,7 @@
-// The city map as a physical world: the street storey (streets, yards, building interiors) and the
-// rooftop storey (the flat roofs of the seven enterable buildings, reached by their stairs).
+// An outdoor map as a physical world: the street storey (streets, yards, building interiors) and the
+// rooftop storey (the flat roofs of the enterable buildings, reached by their stairs). The layout and
+// the map's own spots (spawns, Domination points, flags) come from a map description: KESSLER here,
+// others in their own layout files.
 import { STOREY, RADIUS } from '../constants.js';
 import { CITY, CITY_LEVELS, TEAM_ZONES, buildCity } from '../layout/city.js';
 import { stairColliders, toWorld, inHole } from '../layout/stairs.js';
@@ -16,18 +18,44 @@ function stairEnclosure(st, base, top) {
   return [r(0, ST.len + 0.15, -0.15, 0), r(0, ST.len + 0.15, ST.wid, ST.wid + 0.15), r(ST.len, ST.len + 0.15, -0.15, ST.wid + 0.15)];
 }
 
+// Kessler District
+export const KESSLER = {
+  id: 'city',
+  info: CITY,
+  levels: CITY_LEVELS,
+  build: buildCity,
+  teamZones: TEAM_ZONES,
+  overview: { pos: [64, 112, 98], target: [4, 0, 2] },
+  spawn: [0, -5.6],
+  // the west end of the avenue, the fountain in the square, the east end of the avenue
+  dom: [
+    { id: 'A', x: -46, z: 0, r: 5.5 },
+    { id: 'B', x: 0, z: -19, r: 6.5 },
+    { id: 'C', x: 46, z: 0, r: 5.5 },
+  ],
+  // Red's base at the west end of the avenue, Blue's at the east end
+  flags: [
+    [-53, 0.5],
+    [53, -0.5],
+  ],
+  crates: ['street', 'plaza', 'yard', 'park'],
+};
+
 export class CityWorld extends BaseWorld {
-  constructor() {
+  constructor(def = KESSLER) {
     super();
-    this.id = 'city';
+    const CITY = def.info;
+    const CITY_LEVELS = def.levels;
+    this.def = def;
+    this.id = def.id;
     this.name = CITY.name;
     this.code = CITY.code;
     this.openSky = true; // fighters see between storeys (street <-> roofs)
-    const city = buildCity();
+    const city = def.build();
     this.city = city;
     this.init(makeGrid(CITY.hx, CITY.hz), city.stairs, CITY_LEVELS.length);
     this.roofRects = city.buildings.map((b) => ({ x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 }));
-    this.overview = { pos: [64, 112, 98], target: [4, 0, 2] };
+    this.overview = def.overview;
     const g = this.grid;
     const standing = (base) => (b) => b.y0 < base + 1.8 && b.y1 > base + 0.1;
 
@@ -42,7 +70,7 @@ export class CityWorld extends BaseWorld {
     const doors0 = city.buildings.flatMap((b) => b.doors);
     const extra0 = [...solidBoxes, ...stairBoxes0];
     const col0 = [...wallBoxes, ...furniture0, ...propBoxes0, ...extra0];
-    const spawn = [0, -5.6];
+    const spawn = def.spawn;
     const blocked0 = rasterize(g, col0.filter(standing(0)), RADIUS);
     const s0 = this.#freeCell(blocked0, spawn);
     const reach0 = floodFrom(g, blocked0, [s0]);
@@ -144,7 +172,7 @@ export class CityWorld extends BaseWorld {
   }
 
   levelInfo(L) {
-    return CITY_LEVELS[L];
+    return this.def.levels[L];
   }
 
   // free-for-all: anywhere, mostly on the street; teams: west half vs east half of the street
@@ -153,30 +181,23 @@ export class CityWorld extends BaseWorld {
       const L = rnd() < 0.15 ? 1 : 0;
       return { level: L, ...this.randomFree(L, rnd) };
     }
-    const zones = TEAM_ZONES[team];
+    const zones = this.def.teamZones[team];
     const filter = (x, z) => zones.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) && !this.roomAt(0, x, z)?.indoor;
     return { level: 0, ...this.randomFree(0, rnd, true, filter) };
   }
 
-  // Domination: the west end of the avenue, the fountain in the square, the east end of the avenue
+  // Domination: three points on the street
   domPoints() {
-    return [
-      { id: 'A', level: 0, x: -46, z: 0, r: 5.5 },
-      { id: 'B', level: 0, x: 0, z: -19, r: 6.5 },
-      { id: 'C', level: 0, x: 46, z: 0, r: 5.5 },
-    ].map((p) => ({ ...p, y: 0 }));
+    return this.def.dom.map((p) => ({ ...p, level: 0, y: 0 }));
   }
 
-  // Capture the flag: Red's base at the west end of the avenue, Blue's at the east end
+  // Capture the flag: Red's base in the west, Blue's in the east
   flagSpots() {
-    return [
-      { level: 0, x: -53, z: 0.5, y: 0 },
-      { level: 0, x: 53, z: -0.5, y: 0 },
-    ].map((p) => ({ ...p, ...this.nearestFree(0, p.x, p.z) }));
+    return this.def.flags.map(([x, z]) => ({ level: 0, y: 0, x, z, ...this.nearestFree(0, x, z) }));
   }
 
   crateSpots(L) {
-    return L === 0 ? { count: 14, types: ['street', 'plaza', 'yard', 'park'], spacing: 14 } : { count: 5, types: ['roof'], spacing: 8 };
+    return L === 0 ? { count: 14, types: this.def.crates, spacing: 14 } : { count: 5, types: ['roof'], spacing: 8 };
   }
 
   indoorAt(L, x, z) {

@@ -590,7 +590,7 @@ export default function GameView({ view, setView, onReady }) {
           <div className="panel brand">
             <div className="brand-row">
               <span className="brand-title">{fp ? 'FIRST-PERSON' : view === 'plan' ? 'FLOOR PLAN' : 'PHASELINE'}</span>
-              {fp && <span className="badge">{h?.mapId === 'city' ? 'IN THE CITY' : 'INSIDE THE BUILDING'}</span>}
+              {fp && <span className="badge">{MAPS[h?.mapId]?.outdoor ? (h.mapId === 'docks' ? 'ON THE DOCKS' : 'IN THE CITY') : 'INSIDE THE BUILDING'}</span>}
             </div>
             <div className="brand-sub mono">{MAPS[mapId].name.toUpperCase()}</div>
           </div>
@@ -758,7 +758,7 @@ export default function GameView({ view, setView, onReady }) {
             </div>
           ) : h.prompt ? (
             <div className="panel prompt">
-              <span>{h.prompt.kind === 'lift' ? 'Lift' : h.mapId === 'city' ? 'Stair' : 'Fire stair'}</span>
+              <span>{h.prompt.kind === 'lift' ? 'Lift' : MAPS[h.mapId]?.outdoor ? 'Stair' : 'Fire stair'}</span>
               <button disabled={!h.prompt.up} onClick={() => eng.current.changeFloor(1)}>
                 <Key k="E" /> Up
               </button>
@@ -984,7 +984,7 @@ export default function GameView({ view, setView, onReady }) {
             <div className="modal-back pause" onMouseDown={(e) => e.target === e.currentTarget && resume()}>
               <div className="panel pausecard">
                 <div className="end-title">{h.alive || !battle ? (inMatch ? 'PAUSED' : 'READY') : 'ELIMINATED'}</div>
-                <div className="muted small">{mode === 'online' ? 'Online matches keep running while you are in this menu.' : inMatch ? 'The match is frozen.' : h.mapId === 'city' ? 'Walk the district.' : 'Walk the building.'}</div>
+                <div className="muted small">{mode === 'online' ? 'Online matches keep running while you are in this menu.' : inMatch ? 'The match is frozen.' : MAPS[h.mapId]?.outdoor ? 'Walk the map.' : 'Walk the building.'}</div>
                 <button className="primary big" onClick={resume}>
                   {inMatch ? 'Resume' : 'Start walking'} <span className="small">click to capture the mouse</span>
                 </button>
@@ -1057,7 +1057,7 @@ export default function GameView({ view, setView, onReady }) {
                 )}
                 <div className="row">
                   <button onClick={() => setSettingsOpen(true)}>Settings</button>
-                  <button onClick={() => setView('plan')}>{h.mapId === 'city' ? 'Map' : 'Floor plan'}</button>
+                  <button onClick={() => setView('plan')}>{MAPS[h.mapId]?.outdoor ? 'Map' : 'Floor plan'}</button>
                   <button
                     onClick={() => {
                       if (mode === 'online') eng.current.leave();
@@ -1083,7 +1083,7 @@ export default function GameView({ view, setView, onReady }) {
             PHASE<span>LINE</span>
             <LevelBadge />
           </div>
-          <div className="tagline">{mapId === 'city' ? 'Fight across a city district and its rooftops.' : 'Fight through a nine-storey tower.'} See through walls. Walk through them.</div>
+          <div className="tagline">{MAPS[mapId]?.outdoor ? (mapId === 'docks' ? 'Fight along a harbour quay, through container stacks and over the rooftops.' : 'Fight across a city district and its rooftops.') : 'Fight through a nine-storey tower.'} See through walls. Walk through them.</div>
           {inMatch && h.alive !== undefined && (
             <button className="primary big" onClick={() => setView('fp')}>
               Resume {mode === 'online' ? 'online match' : 'match'}
@@ -1235,7 +1235,7 @@ export default function GameView({ view, setView, onReady }) {
                   <label>Character (try the abilities)</label>
                   <HeroPicker value={hero} onChange={pickHero} compact />
                 </div>
-                <div className="muted">No enemies. {mapId === 'city' ? 'Walk the streets, go into the shops and climb to the roofs.' : 'Walk every floor, ride the lift, climb the stairs.'} Press V for the see-through blueprint look.</div>
+                <div className="muted">No enemies. {MAPS[mapId]?.outdoor ? 'Walk the streets, go into the shops and climb to the roofs.' : 'Walk every floor, ride the lift, climb the stairs.'} Press V for the see-through blueprint look.</div>
                 <button className="primary big" onClick={() => start('explore')} disabled={!h || h.mapId !== mapId}>
                   Explore {MAPS[mapId].name}
                 </button>

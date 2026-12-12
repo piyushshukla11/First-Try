@@ -1,6 +1,31 @@
 // Map registry. Worlds are built once per process and shared (the server runs many rooms on them).
 import { World } from './world/world.js';
 import { CityWorld } from './world/city.js';
+import { DOCKS, DOCKS_LEVELS, DOCKS_TEAM_ZONES, buildDocks } from './layout/docks.js';
+
+// Gullhaven Docks (an outdoor map built like the city)
+const GULLHAVEN = {
+  id: 'docks',
+  info: DOCKS,
+  levels: DOCKS_LEVELS,
+  build: buildDocks,
+  teamZones: DOCKS_TEAM_ZONES,
+  overview: { pos: [70, 105, 92], target: [0, 0, 0] },
+  spawn: [0, -4],
+  // the west lane, the middle of the container yard, the east lane
+  dom: [
+    { id: 'A', x: -35, z: -4, r: 5 },
+    { id: 'B', x: 0, z: -4, r: 6.5 },
+    { id: 'C', x: 35, z: -4, r: 5 },
+  ],
+  // Red's flag on the west berth, Blue's on the east berth
+  flags: [
+    [-50, -3],
+    [50, -3],
+  ],
+  crates: ['street', 'plaza', 'yard'],
+  sun: 25, // low in the south: looking out over the water is not looking into the sun
+};
 import { Nav } from './world/nav.js';
 
 export const MAPS = {
@@ -17,6 +42,15 @@ export const MAPS = {
     blurb: 'Streets, a market square, a container yard and seven buildings you can enter, with stairs to their roofs.',
     size: '124 × 92 m · street + rooftops',
     make: () => new CityWorld(),
+    outdoor: true,
+  },
+  docks: {
+    id: 'docks',
+    name: 'Gullhaven Docks',
+    blurb: 'A harbour quay under two cranes, a maze of container stacks, and six buildings to enter, with stairs to their roofs.',
+    size: '120 × 88 m · quay + rooftops',
+    make: () => new CityWorld(GULLHAVEN),
+    outdoor: true,
   },
 };
 export const MAP_IDS = Object.keys(MAPS);

@@ -35,7 +35,47 @@ function local(kit, x, z, rot, y0 = 0) {
 }
 
 // ------------------------------------------------------------------ ground
+// a map's own ground plan (roads, special surfaces, painted lines), for outdoor maps other than
+// Kessler District, whose streets are laid out by hand below
+function buildPlanGround(world, kit, G) {
+  const { hx, hz } = world;
+  const site = r(-hx, -hz, hx, hz);
+  const footprints = [...world.city.buildings, ...world.city.solids].map((b) => r(b.x0, b.z0, b.x1, b.z1));
+  for (const q of G.roads) for (const p of rectMinus(q, footprints)) kit.floor('asphalt', p.x0, p.z0, p.x1, p.z1, 0.0);
+  for (const s of G.special) for (const p of rectMinus(s.rect, [...footprints, ...G.roads])) kit.floor(s.mat, p.x0, p.z0, p.x1, p.z1, 0.0);
+  for (const p of rectMinus(site, [...footprints, ...G.roads, ...G.special.map((s) => s.rect)])) kit.floor(G.base, p.x0, p.z0, p.x1, p.z1, 0.0);
+  for (const ln of G.lines) {
+    const [x0, z0] = ln.from;
+    const [x1, z1] = ln.to;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const ux = (x1 - x0) / len;
+    const uz = (z1 - z0) / len;
+    const step = ln.dash ? ln.dash * 2 : len;
+    for (let t = 0; t < len; t += step) {
+      const t1 = Math.min(len, t + (ln.dash || len));
+      const ax = x0 + ux * t;
+      const az = z0 + uz * t;
+      const bx = x0 + ux * t1;
+      const bz = z0 + uz * t1;
+      if (footprints.some((f) => (ax + bx) / 2 > f.x0 && (ax + bx) / 2 < f.x1 && (az + bz) / 2 > f.z0 && (az + bz) / 2 < f.z1)) continue;
+      kit.box(ln.mat, Math.min(ax, bx) - (uz ? 0.07 : 0), 0.002, Math.min(az, bz) - (ux ? 0.07 : 0), Math.max(ax, bx) + (uz ? 0.07 : 0), 0.008, Math.max(az, bz) + (ux ? 0.07 : 0), 'ny');
+    }
+  }
+  // the ground beyond the map: water on one side (a quay wall drops to it), concrete elsewhere
+  const w = G.water;
+  if (w !== 'n') kit.floor('asphalt', -700, -700, 700, -hz, -0.02);
+  if (w !== 's') kit.floor('asphalt', -700, hz, 700, 700, -0.02);
+  kit.floor('asphalt', -700, -hz, -hx, hz, -0.02);
+  kit.floor('asphalt', hx, -hz, 700, hz, -0.02);
+  if (w === 'n') {
+    kit.box('stone_dark', -700, -2.2, -hz - 0.6, 700, 0, -hz, 'py');
+    kit.floor('sea', -900, -900, 900, -hz - 0.6, -1.3);
+    kit.box('curb', -hx, 0, -hz - 0.6, hx, 0.12, -hz + 0.05);
+  }
+}
+
 function buildGround(world, kit) {
+  if (world.city.ground) return buildPlanGround(world, kit, world.city.ground);
   const { hx, hz } = world;
   const site = r(-hx, -hz, hx, hz);
   const roads = [
@@ -163,7 +203,8 @@ function buildSurroundings(world, kit) {
   const { hx, hz } = world;
   let seed = 31;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const streets = { x: [[-36, -30], [-3, 3], [30, 36]], z: [[-5, 5]] };
+  const G = world.city.ground;
+  const streets = G ? G.exits : { x: [[-36, -30], [-3, 3], [30, 36]], z: [[-5, 5]] };
   const skins = ['city', 'brick_red', 'plaster_light', 'brick_tan'];
   const row = (along, fixed, out, openings) => {
     let a = along === 'x' ? -hx - 30 : -hz;
@@ -191,8 +232,8 @@ function buildSurroundings(world, kit) {
       a = b + 0.2;
     }
   };
-  row('x', -hz, -1, streets.x);
-  row('x', hz, 1, streets.x);
+  if (G?.water !== 'n') row('x', -hz, -1, streets.x);
+  if (G?.water !== 's') row('x', hz, 1, streets.x);
   row('z', -hx, -1, streets.z);
   row('z', hx, 1, streets.z);
   // hoardings across each street where it leaves the district
@@ -201,8 +242,28 @@ function buildSurroundings(world, kit) {
     kit.box('stripe_red', x0 - 0.01, 2.2, z0 - 0.01, x1 + 0.01, 2.4, z1 + 0.01);
   };
   for (const [a, b] of streets.x) {
-    hoard(a - 2, -hz - 0.4, b + 2, -hz - 0.25);
-    hoard(a - 2, hz + 0.25, b + 2, hz + 0.4);
+    if (G?.water !== 'n') hoard(a - 2, -hz - 0.4, b + 2, -hz - 0.25);
+    if (G?.water !== 's') hoard(a - 2, hz + 0.25, b + 2, hz + 0.4);
+  }
+  // open water: a few ships riding at anchor, and a far shore
+  if (G?.water === 'n') {
+    const ship = (x, z, len, wid, hull) => {
+      kit.box(hull, x - len / 2, -1.5, z - wid / 2, x + len / 2, 6, z + wid / 2);
+      kit.box('plaster_light', x + len * 0.25, 6, z - wid * 0.4, x + len * 0.42, 14, z + wid * 0.4);
+      kit.box('window', x + len * 0.25 - 0.02, 11.5, z - wid * 0.4 - 0.02, x + len * 0.42 + 0.02, 12.6, z + wid * 0.4 + 0.02);
+      for (let k = 0; k < 6; k++) {
+        const cx = x - len * 0.4 + k * len * 0.105;
+        kit.box(['stripe_red', 'carpet_blue', 'grass', 'brick_tan'][k % 4], cx, 6, z - wid * 0.4, cx + len * 0.09, 6 + 2.6 * (1 + (k % 2)), z + wid * 0.4);
+      }
+    };
+    ship(-60, -hz - 70, 150, 24, 'metal_black');
+    ship(130, -hz - 150, 110, 18, 'safety_red');
+    for (let i = 0; i < 70; i++) {
+      const x = -650 + rnd() * 1300;
+      const w = 20 + rnd() * 40;
+      const h = 8 + rnd() * rnd() * 60;
+      kit.box('city', x, 0, -hz - 520 - rnd() * 60, x + w, h, -hz - 490);
+    }
   }
   for (const [a, b] of streets.z) {
     hoard(-hx - 0.4, a - 2, -hx - 0.25, b + 2);
@@ -215,6 +276,7 @@ function buildSurroundings(world, kit) {
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (Math.abs(x) < hx + 40 && Math.abs(z) < hz + 40) continue;
+    if (G?.water === 'n' && z < 0) continue;
     const w = 14 + rnd() * 26;
     const d = 14 + rnd() * 26;
     const h = Math.round((14 + rnd() * rnd() * 130) / 3.5) * 3.5;
@@ -563,6 +625,25 @@ function buildProp(kit, M, p, inst) {
       L.box('cone', 0, 0, 0, 0.4, 0.04, 0.4);
       L.cyl('cone', 0, 0.04, 0, 0.16, 0.6, 10, 0.03);
       break;
+    case 'crane': {
+      // a gantry crane: four legs, a portal beam, the boom out over the water and the cab
+      const paint = M.paint(p.color);
+      const sx = p.span / 2;
+      const sz = (p.z1 - p.z0) / 2;
+      for (const lx of [-sx, sx]) {
+        for (const lz of [-sz, sz]) L.box(paint, lx, 0, lz, 0.9, 19, 0.9);
+        L.box(paint, lx, 17.5, 0, 0.8, 1.2, p.z1 - p.z0 + 0.9);
+        L.box(paint, lx, 6, 0, 0.5, 0.6, p.z1 - p.z0);
+        L.box('metal_black', lx, 0, 0, 1.4, 0.6, p.z1 - p.z0 + 2.2);
+      }
+      for (const lz of [-sz, sz]) L.box(paint, 0, 17.5, lz, p.span + 0.9, 1.2, 0.8);
+      L.box(paint, 0, 19, -sz - 14, 2.2, 1.5, p.z1 - p.z0 + 40);
+      L.box(paint, 0, 20.5, sz + 1, 1.4, 6, 1.4);
+      L.box('plaster_light', 0, 15.6, -sz - 1.5, 3, 2.6, 2.6);
+      L.box('window', 0, 16.2, -sz - 2.82, 2.6, 1.4, 0.04);
+      L.box('metal_black', 0, 9, -sz - 1.5, 0.05, 6.6, 0.05);
+      break;
+    }
     case 'ac':
       L.box('hvac', 0, 0, 0, p.len, 1.35, p.wid);
       L.box('metal_black', 0, 1.35, 0, p.len, 0.04, p.wid);
@@ -674,7 +755,7 @@ export function buildCityScene(world, scene, renderer) {
   u.mieCoefficient.value = 0.003;
   u.mieDirectionalG.value = 0.82;
   if (u.cloudCoverage) u.cloudCoverage.value = 0.35;
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 34), THREE.MathUtils.degToRad(215));
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 34), THREE.MathUtils.degToRad(world.def?.sun ?? 215));
   u.sunPosition.value.copy(sunDir);
   scene.add(sky);
   const pmrem = new THREE.PMREMGenerator(renderer);

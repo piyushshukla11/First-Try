@@ -468,10 +468,12 @@ export class BotBrain {
     let along = 0;
     if (d > far) along = 1;
     else if (d < near) along = -0.8;
-    // at range, rifles and snipers sometimes crouch and hold still while they shoot
+    // capture the flag: carriers and attackers keep moving on the objective, shooting as they go
+    const onObjective = g.flags.length && (a.flag || a.id % 3 !== 0);
+    // at range, rifles and snipers sometimes crouch and hold still while they shoot (not on the attack)
     if (now >= (this.crouchUntil || 0)) {
       a.crouch = false;
-      if (w.pellets === 1 && d > near + 3 && Math.random() < dt * 0.5) this.crouchUntil = now + 1.2 + Math.random() * 1.8;
+      if (w.pellets === 1 && d > near + 3 && !onObjective && Math.random() < dt * 0.5) this.crouchUntil = now + 1.2 + Math.random() * 1.8;
     } else a.crouch = true;
     const mv = a.crouch ? 0 : 1;
     const fast = active(a, 'haste', now) ? 1.45 : 1;
@@ -481,8 +483,7 @@ export class BotBrain {
     if (active(a, 'blind', now)) return; // flashed: no shooting
     const bx = a.x;
     const bz = a.z;
-    // capture the flag: carriers and attackers keep moving on the objective, shooting as they go
-    const push = g.flags.length && (a.flag || a.id % 3 !== 0) && !a.crouch;
+    const push = onObjective && !a.crouch;
     if (push && !this.step && !this.route.length && now - (this.ctfAt ?? 0) > 1) this.wander();
     if (push && (this.step || this.route.length)) {
       if (!this.step) this.nextStep();

@@ -211,6 +211,7 @@ tr.you td { color: #fff; font-weight: 700; }
 .mapcard.on { background: rgba(243, 244, 246, 0.14); border-color: #f3f4f6; }
 .mapcard.map-tower { background-image: linear-gradient(160deg, rgba(120, 140, 170, 0.16), transparent 60%); }
 .mapcard.map-city { background-image: linear-gradient(160deg, rgba(190, 120, 80, 0.18), transparent 60%); }
+.mapcard.map-docks { background-image: linear-gradient(160deg, rgba(60, 140, 170, 0.2), transparent 60%); }
 .roominfo { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); color: #cbd5e1; }
 .roominfo.live { background: rgba(74, 222, 128, 0.1); color: #bbf7d0; }
 .team-0 { color: #fca5a5; }

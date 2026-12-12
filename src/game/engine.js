@@ -54,7 +54,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
   const { world: mapWorld, nav } = getMap(map);
   // this game's view of the shared map, with its own list of ability walls
   const world = Object.assign(Object.create(mapWorld), { dynamic: [] });
-  const isCity = world.id === 'city';
+  const isCity = !!world.city; // outdoor maps (the city, the docks) share a renderer
   const real = isCity ? buildCityScene(world, scene, renderer) : buildRealScene(world, scene, renderer);
   const vis = isCity ? buildCityXray(world, scene) : buildScene(world, scene); // the see-through look (X-Ray, V in Explore)
   vis.shell.shell.visible = false;

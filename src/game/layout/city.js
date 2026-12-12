@@ -394,4 +394,4 @@ export const TEAM_ZONES = [
   [rect(28, -46, 62, 46)],
 ];
 
-export { toWorld };
+export { toWorld, P, makeBuilding, item, rect, solidProp };

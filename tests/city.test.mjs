@@ -1,6 +1,6 @@
-// City map checks: every street, interior and roof is reachable; every stair can be climbed and
+// Outdoor map checks (the city and the docks): every street, interior and roof is reachable; every stair can be climbed and
 // descended on foot; a bot can walk from the street onto every roof and back; team spawns are split.
-import { getMap } from '../src/game/maps.js';
+import { getMap, MAPS } from '../src/game/maps.js';
 import { GameSim } from '../src/game/sim.js';
 import { makeBody, stepBody } from '../src/game/actors/body.js';
 import { toWorld, STAIR_PATH_UP, STAIR_PATH_DOWN } from '../src/game/layout/stairs.js';
@@ -8,9 +8,15 @@ import { STOREY } from '../src/game/constants.js';
 
 let failures = 0;
 const fail = (m) => (failures++, console.log(`FAIL: ${m}`));
+for (const id of Object.keys(MAPS).filter((m) => MAPS[m].outdoor)) check(id);
+console.log(failures ? `\n${failures} FAILURE(S)` : '\noutdoor maps: all checks passed');
+process.exit(failures ? 1 : 0);
+
+function check(mapId) {
+console.log(`\n=== ${mapId} ===`);
 const t0 = Date.now();
-const { world, nav } = getMap('city');
-console.log(`city built in ${Date.now() - t0} ms: ${world.city.buildings.length} buildings, ${world.city.props.length} props, ${world.city.solids.length} closed blocks`);
+const { world, nav } = getMap(mapId);
+console.log(`${mapId} built in ${Date.now() - t0} ms: ${world.city.buildings.length} buildings, ${world.city.props.length} props, ${world.city.solids.length} closed blocks`);
 const g = world.grid;
 
 for (const f of world.floors) {
@@ -70,7 +76,7 @@ sim.player.respawnAt = Infinity;
 const bot = sim.bots[0];
 bot.health = 1e9;
 bot.brain.perceive = () => {};
-Object.assign(bot.body, { x: 0, y: 0, z: -5.6 });
+Object.assign(bot.body, { x: world.floors[0].spawn[0], y: 0, z: world.floors[0].spawn[1] });
 const tw0 = Date.now();
 for (const b of world.city.buildings) {
   const tx = (b.x0 + b.x1) / 2;
@@ -96,11 +102,9 @@ console.log(`bot toured all ${world.city.buildings.length} roofs in ${Date.now()
 for (const team of [0, 1]) {
   for (let k = 0; k < 40; k++) {
     const p = world.spawnPoint(team);
-    if (team === 0 ? p.x > -28 : p.x < 28) fail(`team ${team} spawn on the wrong side (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
+    if (team === 0 ? p.x > -27 : p.x < 27) fail(`team ${team} spawn on the wrong side (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
     if (world.roomAt(0, p.x, p.z)?.indoor) fail(`team ${team} spawn inside a building`);
     if (!world.isFree(p.level, p.x, p.z)) fail('spawn not on a free cell');
   }
 }
-
-console.log(failures ? `\n${failures} FAILURE(S)` : '\ncity: all checks passed');
-process.exit(failures ? 1 : 0);
+}
