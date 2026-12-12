@@ -381,7 +381,8 @@ function furnish(rooms, doors, base, lab, fixedBoxes) {
       const m2 = onEdge(e2, (e2.a + e2.b) / 2);
       return Math.hypot(m2[0] - dp[0], m2[1] - dp[1]) - Math.hypot(m1[0] - dp[0], m1[1] - dp[1]);
     });
-    const add = (rect, f) => items.push({ ...rect, y0: base, y1: base + f.h, h: f.h, name: f.n, room: idx, color: f.red ? '#dc2626' : '#d4d4d4', solid: !!f.solid });
+    // fx/fz: the direction the item faces (into the room for wall items), used to model it
+    const add = (rect, f, fx = 0, fz = 1) => items.push({ ...rect, y0: base, y1: base + f.h, h: f.h, name: f.n, room: idx, type: r.type, fx, fz, color: f.red ? '#dc2626' : '#d4d4d4', solid: !!f.solid });
 
     for (const f of list) {
       if (f.a <= 0.2 || f.b <= 0.2) continue;
@@ -401,7 +402,7 @@ function furnish(rooms, doors, base, lab, fixedBoxes) {
             const q1 = Math.max(inA, inB);
             const rect = e.axis === 'x' ? { x0: p - f.a / 2, x1: p + f.a / 2, z0: q0, z1: q1 } : { x0: q0, x1: q1, z0: p - f.a / 2, z1: p + f.a / 2 };
             if (ok(rect, r, kids)) {
-              add(rect, f);
+              add(rect, f, -e.nx, -e.nz);
               placed = true;
             }
           }
@@ -427,7 +428,7 @@ function furnish(rooms, doors, base, lab, fixedBoxes) {
         for (let x = r.x0 + m; x + f.a <= r.x1 - m; x += f.a + gx) {
           for (let z = r.z0 + m; z + f.b <= r.z1 - m; z += f.b + gz) {
             const rect = { x0: x, x1: x + f.a, z0: z, z1: z + f.b };
-            if (ok(rect, r, kids)) add(rect, f);
+            if (ok(rect, r, kids)) add(rect, f, 0, Math.round((z - r.z0) / (f.b + gz)) % 2 ? -1 : 1);
           }
         }
       }

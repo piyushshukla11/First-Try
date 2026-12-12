@@ -255,6 +255,7 @@ function buildShell(world, scene) {
   const cityMesh = new THREE.Mesh(city.geometry(), new THREE.MeshLambertMaterial({ color: '#0e0e0e' }));
   const cityLines = new THREE.LineSegments(city.edgeGeometry(), new THREE.LineBasicMaterial({ color: '#525252', transparent: true, opacity: 0.5 }));
   shell.add(cityMesh, cityLines);
+  for (const o of [glassMesh, found, grid, cityMesh, cityLines]) o.visible = false;
   scene.add(shell);
   return { shell, slabMat, glassMat };
 }
@@ -290,6 +291,13 @@ export function buildScene(world, scene) {
 
   // look: 'xray' (see-through walls), 'solid' (opaque walls, for fights), 'overview' (whole building)
   function setStyle(current, look) {
+    if (look === 'none') {
+      for (const fv of floors) {
+        fv.group.visible = false;
+        fv.state = 'none';
+      }
+      return;
+    }
     for (const fv of floors) {
       const d = Math.abs(fv.level - current);
       const key = `${look}:${look === 'overview' ? 0 : Math.min(d, 2)}`;

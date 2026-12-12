@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { World } from './world/world.js';
 import { Nav } from './world/nav.js';
 import { buildScene } from './render/buildScene.js';
+import { buildRealScene } from './render/realScene.js';
+import { createPost } from './render/post.js';
 import { makeFigure, setFigureOpacity } from './render/figures.js';
 import { drawPlan, drawMarker } from './render/plan2d.js';
 import { GameSim, norm } from './sim.js';
@@ -28,31 +30,28 @@ const LABEL_RANGE = 15;
 export function createGame({ container, overlay, minimap, onHud }) {
   // ------------------------------------------------------------ three setup
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.82;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#050505');
-  scene.fog = new THREE.FogExp2('#050505', 0.004);
-  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 1500);
+  scene.fog = new THREE.Fog('#c9d1da', 420, 2600);
+  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 12000);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
-  scene.add(new THREE.AmbientLight('#ffffff', 1.2));
-  const d1 = new THREE.DirectionalLight('#e5e5e5', 1.2);
-  d1.position.set(40, 90, 30);
-  const d2 = new THREE.DirectionalLight('#b3b3b3', 0.8);
-  d2.position.set(-50, 60, -40);
-  scene.add(d1, d2);
-  const lamps = [0, 1, 2, 3].map(() => {
-    const l = new THREE.PointLight('#f5f5f5', 1.6, 26, 0);
-    scene.add(l);
-    return l;
-  });
 
   const world = new World();
   const nav = new Nav(world);
-  const vis = buildScene(world, scene);
+  const real = buildRealScene(world, scene, renderer);
+  const vis = buildScene(world, scene); // the see-through blueprint look (X-Ray, V in Explore)
+  vis.shell.shell.visible = false;
+  const post = createPost(renderer, scene, camera);
+  const settings = { quality: 'medium', fov: 74, sens: 1, volume: 0.6, invertY: false, labels: false, ...loadSettings() };
+  applySettings();
   const sim = new GameSim(world, nav);
   const player = sim.player;
   const ownArea = new Map();
@@ -171,7 +170,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
   const S = {
     view: 'overview',
     mode: 'explore',
-    xrayLook: true,
+    xrayLook: false,
     keys: new Set(),
     locked: false,
     dragging: false,
@@ -250,9 +249,9 @@ export function createGame({ container, overlay, minimap, onHud }) {
       S.lastMouse = [e.clientX, e.clientY];
       S.dragMoved += Math.abs(dx) + Math.abs(dy);
     } else return;
-    const k = SENS * (S.locked ? 1 : 1.6) * (camera.fov / 72); // slower when zoomed
+    const k = SENS * settings.sens * (S.locked ? 1 : 1.6) * (camera.fov / settings.fov); // slower when zoomed
     player.yaw -= dx * k;
-    player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k));
+    player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k * (settings.invertY ? -1 : 1)));
   };
   const onMouseUp = (e) => {
     if (S.view === 'fp' && S.dragging && S.dragMoved < 4 && !S.locked) {
@@ -482,8 +481,8 @@ export function createGame({ container, overlay, minimap, onHud }) {
     const w = arms.w;
     const now = sim.now;
     const canAim = S.aiming && S.mode !== 'explore' && player.alive && !player.riding && !arms.reloading(now) && now >= arms.drawUntil;
-    S.fovCur = S.fovCur ?? 72;
-    S.fovCur += ((canAim ? w.zoom : 72) - S.fovCur) * (1 - Math.exp(-dt * 16));
+    S.fovCur = S.fovCur ?? settings.fov;
+    S.fovCur += ((canAim ? w.zoom * (settings.fov / 72) ** 0.5 : settings.fov) - S.fovCur) * (1 - Math.exp(-dt * 16));
     S.scoped = canAim && w.scope && S.fovCur < 30;
     const fov = S.fovCur + blinkK * 14;
     if (Math.abs(camera.fov - fov) > 0.01) {
@@ -506,12 +505,22 @@ export function createGame({ container, overlay, minimap, onHud }) {
     flash.visible = performance.now() < S.flashUntil;
   }
 
-  function placeLamps(L) {
-    const b = L * STOREY + 2.9;
-    lamps[0].position.set(-16, b, -6);
-    lamps[1].position.set(16, b, 6);
-    lamps[2].position.set(0, b + STOREY, 0);
-    lamps[3].position.set(0, b - STOREY, 0);
+  function loadSettings() {
+    try {
+      return JSON.parse(localStorage.getItem('phaseline-settings') || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function applySettings(patch = {}) {
+    Object.assign(settings, patch);
+    localStorage.setItem('phaseline-settings', JSON.stringify(settings));
+    const q = post.setQuality(settings.quality);
+    real.setShadows(q.shadows, q.shadowSize);
+    renderer.shadowMap.enabled = q.shadows;
+    audio.setVolume(settings.volume);
+    return settings;
   }
 
   function lookNow() {
@@ -764,7 +773,6 @@ export function createGame({ container, overlay, minimap, onHud }) {
   // ------------------------------------------------------------ loop
   let last = performance.now();
   let raf = 0;
-  let lampLevel = -1;
   // ------------------------------------------------------------ online
   let net = null;
   let myId = null;
@@ -976,11 +984,10 @@ export function createGame({ container, overlay, minimap, onHud }) {
     updateCamera(dt);
     if (S.view === 'overview') controls.update();
     const L = S.view === 'fp' ? levelOf(player) : 0;
-    if (L !== lampLevel) {
-      placeLamps(L);
-      lampLevel = L;
-    }
-    vis.setStyle(L, lookNow());
+    const look = lookNow();
+    real.update(L, look, player.x, player.body.y, player.z);
+    vis.setStyle(L, look === 'xray' ? 'xray' : 'none');
+    vis.shell.shell.visible = look === 'xray';
     updateSeen(dt);
     updateFigures();
     updateLabels();
@@ -995,7 +1002,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       S.mapT = 0.08;
       updateMinimap();
     }
-    renderer.render(scene, camera);
+    post.render();
   }
 
   function resize() {
@@ -1003,6 +1010,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
     const h = container.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
+    post.setSize(w, h);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     camera.aspect = w / h;
@@ -1029,7 +1037,7 @@ export function createGame({ container, overlay, minimap, onHud }) {
       camera.updateProjectionMatrix();
       controls.update();
     } else if (v === 'fp') {
-      camera.fov = 72;
+      camera.fov = settings.fov;
       camera.updateProjectionMatrix();
       S.camY = player.body.y + EYE;
       if (prev === 'overview') canvas.focus();
@@ -1068,11 +1076,13 @@ export function createGame({ container, overlay, minimap, onHud }) {
     usePower,
     toggleLook: () => (S.xrayLook = !S.xrayLook),
     goOnline,
+    settings: () => ({ ...settings }),
+    setSettings: (patch) => ({ ...applySettings(patch) }),
     lock: () => canvas.requestPointerLock?.()?.catch?.(() => {}),
     getLevel: () => levelOf(player),
     getPlayer: () => ({ x: player.x, z: player.z, yaw: player.yaw, level: levelOf(player) }),
     // test hooks
-    _debug: { sim, world, player, S, camera, arms, crates, teleport: (L, x, z, yaw = 0) => {
+    _debug: { sim, world, player, S, camera, arms, crates, real, post, scene, renderer, teleport: (L, x, z, yaw = 0) => {
         player.riding = null;
         Object.assign(player.body, { x, z, y: L * STOREY, vy: 0, grounded: true });
         player.yaw = yaw;
