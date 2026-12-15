@@ -19,6 +19,8 @@ const PORT = +(process.env.PORT || 8080);
 const MAX_PLAYERS = 6;
 // match length and the break between matches (overridable for tests: MATCH_SECONDS, MATCH_BREAK)
 const MATCH = { seconds: +process.env.MATCH_SECONDS || 600, intermission: +process.env.MATCH_BREAK || 12 };
+// a player's proposal to switch map / mode mid-match: open this long, one per player this often
+const PROPOSAL = { seconds: 30, cooldown: 45 };
 const TICK = 1 / 30;
 const SNAP_EVERY = 2; // ticks -> 15 snapshots/s
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -73,6 +75,7 @@ class Room {
     this.botCount = Math.max(0, Math.min(8, bots | 0));
     this.sim.setBattle(true, this.botCount, { mode: this.mode });
     this.vote = null; // between matches: { options: [{ map, mode }], votes: Map(actor id -> option) }
+    this.proposal = null; // mid-match: { map, mode, by, byName, yes: Set(actor id), endsAt (ms) }
     this.clients = new Map(); // ws -> actor (the first one is the host)
     this.recent = new Map(); // name -> score of players who dropped, for reconnects
     this.matchNo = 1;
@@ -160,6 +163,7 @@ class Room {
     this.matchNo++;
     this.recent.clear();
     this.vote = null;
+    this.proposal = null;
     this.events = [];
     const msg = JSON.stringify({ t: 'mapchange', map: this.map, mode: this.mode });
     const socks = [...this.clients.keys()];
@@ -187,6 +191,27 @@ class Room {
     const other = all.find((o) => o.map !== this.map);
     const same = all.find((o) => o.map === this.map);
     return [{ map: this.map, mode: this.mode }, ...[other, same].filter(Boolean)].slice(0, 3);
+  }
+
+  // yes votes from players still here, and how many are needed: more than half of them
+  proposalTally() {
+    const here = new Set([...this.clients.values()].map((o) => o.id));
+    const yes = [...this.proposal.yes].filter((id) => here.has(id));
+    return { yes, need: Math.floor(here.size / 2) + 1 };
+  }
+
+  // passes as soon as enough say yes; lapses when time runs out
+  checkProposal() {
+    const p = this.proposal;
+    if (!p) return;
+    const { yes, need } = this.proposalTally();
+    if (yes.length >= need) {
+      console.log(`[${this.code}] ${p.byName}'s vote passed: ${p.map} · ${p.mode}`);
+      this.switchTo(p.map, p.mode);
+    } else if (Date.now() >= p.endsAt) {
+      this.proposal = null;
+      this.events.push({ k: 'proposefail', name: p.byName });
+    }
   }
 
   voteCounts() {
@@ -260,6 +285,24 @@ class Room {
       // the host changes the room: map, mode, bots (starts a new match)
       if (a.id !== this.hostId) return;
       this.switchTo(m.map, m.mode, m.bots ?? this.botCount);
+    } else if (m.t === 'propose') {
+      // anyone can ask for another map / mode; the host's own choice applies straight away
+      if (!MAPS[m.map] || !MODES[m.mode] || (m.map === this.map && m.mode === this.mode)) return;
+      if (a.id === this.hostId) return this.switchTo(m.map, m.mode);
+      if (this.match.over) return this.send(a, { t: 'notice', text: 'Vote for the next match on the results screen' });
+      if (this.proposal) return this.send(a, { t: 'notice', text: 'A map vote is already running' });
+      if (Date.now() - (a.proposedAt ?? -1e9) < PROPOSAL.cooldown * 1000) return this.send(a, { t: 'notice', text: 'Wait a little before proposing again' });
+      a.proposedAt = Date.now();
+      this.proposal = { map: m.map, mode: m.mode, by: a.id, byName: a.name, yes: new Set([a.id]), endsAt: Date.now() + PROPOSAL.seconds * 1000 };
+      this.events.push({ k: 'propose', name: a.name, map: m.map, mode: m.mode });
+      console.log(`[${this.code}] ${a.name} proposes ${m.map} · ${m.mode}`);
+      this.checkProposal();
+    } else if (m.t === 'pv') {
+      // a yes / no on the running proposal
+      if (!this.proposal) return;
+      if (m.yes) this.proposal.yes.add(a.id);
+      else this.proposal.yes.delete(a.id);
+      this.checkProposal();
     } else if (m.t === 'vote') {
       if (!this.vote || !(m.i >= 0 && m.i < this.vote.options.length)) return;
       this.vote.votes.set(a.id, m.i | 0);
@@ -301,6 +344,11 @@ class Room {
   }
 
   tick() {
+    if (this.proposal) {
+      const n = this.matchNo;
+      this.checkProposal(); // players leaving can also tip it over
+      if (this.matchNo !== n) return;
+    }
     const sim = this.sim;
     const mt = this.match;
     if (!mt.over) {
@@ -395,7 +443,7 @@ class Room {
         e.e = Array.isArray(e.e) ? e.e.map(rp) : rp(e.e);
       }
     }
-    const m = { host: this.hostId, bots: this.botCount, vote: this.vote ? { options: this.vote.options, counts: this.voteCounts() } : null, mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), hunter: sim.hunter?.id ?? null, flags: sim.flags.map((f) => [f.state, r2(f.x), r2(f.y), r2(f.z), f.carrier?.id ?? null]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, awards: mt.over ? mt.awards : null, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
+    const m = { host: this.hostId, bots: this.botCount, vote: this.vote ? { options: this.vote.options, counts: this.voteCounts() } : null, prop: this.proposal ? { map: this.proposal.map, mode: this.proposal.mode, by: this.proposal.by, name: this.proposal.byName, ...this.proposalTally(), left: Math.max(0, Math.ceil((this.proposal.endsAt - Date.now()) / 1000)) } : null, mode: this.mode, map: this.map, limit: MODES[this.mode].online, ts: sim.teamScore, pts: sim.points.map((p) => [p.owner ?? -1, Math.round(p.prog), p.n[0] && p.n[1] ? 1 : 0]), hunter: sim.hunter?.id ?? null, flags: sim.flags.map((f) => [f.state, r2(f.x), r2(f.y), r2(f.z), f.carrier?.id ?? null]), winnerTeam: mt.winnerTeam ?? null, left: Math.max(0, Math.round(mt.endsAt - sim.now)), over: mt.over, winner: mt.winner, winnerId: mt.winnerId, awards: mt.over ? mt.awards : null, restartIn: mt.over ? Math.max(0, Math.ceil(mt.restartAt - sim.now)) : 0 };
     const msg = JSON.stringify({ t: 'snap', a, ev: this.events, n: this.clients.size, m });
     this.events = [];
     for (const ws of this.clients.keys()) if (ws.readyState === 1) ws.send(msg);

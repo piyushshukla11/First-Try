@@ -300,6 +300,9 @@ td.ping { font-size: 11px; padding-left: 10px; }
 .vote button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 8px 10px; border-radius: var(--r); background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); cursor: pointer; }
 .vote button.on { border-color: var(--acc-soft); background: rgba(255, 106, 31, 0.12); }
 .vote .votes { margin-left: auto; font-weight: 700; }
+.proposal { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: var(--r); border: 1px solid var(--acc-soft); background: rgba(255, 106, 31, 0.08); }
+.propchip { border-color: var(--acc-soft); color: var(--acc); }
+button.suggest { align-self: flex-start; margin: 2px 0 6px; padding: 6px 10px; font-size: 12px; }
 .pausecard { max-height: 92vh; overflow: auto; }
 .flagbadge { display: inline-flex; gap: 4px; align-items: center; font-weight: 800; padding: 1px 7px; border-radius: var(--r); border: 1px solid currentColor; }
 .flagbadge.carried { background: rgba(255, 255, 255, 0.12); animation: ptblink 0.6s infinite alternate; }

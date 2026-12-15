@@ -1,7 +1,7 @@
 // Rendering + input. Owns the Three.js scene and drives the player; game rules live in sim.js.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { getMap, TEAMS, MODES, isTeamMode } from './maps.js';
+import { getMap, MAPS, TEAMS, MODES, isTeamMode } from './maps.js';
 import { buildScene } from './render/buildScene.js';
 import { buildRealScene } from './render/realScene.js';
 import { buildCityScene, buildCityXray } from './render/cityScene.js';
@@ -1204,7 +1204,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       phase: active(player, 'phase', now),
       cloak: active(player, 'cloak', now),
       xray: active(player, 'xray', now),
-      online: net || S.netStatus === 'reconnecting' || S.netStatus === 'switching map' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null, host: !!S.host, bots: S.roomBots ?? 0, vote: S.vote ? { ...S.vote, mine: S.myVote ?? null } : null } : null,
+      online: net || S.netStatus === 'reconnecting' || S.netStatus === 'switching map' ? { room: S.room, players: S.netPlayers, status: S.netStatus, ping: S.ping ?? null, host: !!S.host, bots: S.roomBots ?? 0, vote: S.vote ? { ...S.vote, mine: S.myVote ?? null } : null, prop: S.prop ? { ...S.prop, yes: S.prop.yes.length, mine: S.prop.yes.includes(myId), own: S.prop.by === myId } : null } : null,
       chat: S.chat.map((c) => ({ ...c, age: tnow - c.t })),
       result: S.result ? { gained: S.result.gained, before: S.result.before, after: S.result.after } : null,
       tally: S.tally ? { kills: S.tally.kills, streak: S.tally.streak, xp: S.tally.xp } : null,
@@ -1244,6 +1244,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
 
   function leaveOnline() {
     S.ping = null;
+    S.prop = null;
     clearTimeout(S.retryTimer);
     if (!net) return;
     net.close();
@@ -1256,10 +1257,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     sim.rebuild();
   }
 
-  function goOnline({ name, room, bots, mode = 'ffa' }, retry = 0) {
+  function goOnline({ name, room, bots, mode = 'ffa', propose = null }, retry = 0) {
     leaveOnline();
     clearTimeout(S.retryTimer);
-    S.lastJoin = { name, room, bots, mode };
+    S.lastJoin = { name, room, bots, mode, propose };
     S.mode = 'online';
     S.room = room;
     S.netStatus = 'connecting';
@@ -1288,7 +1289,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
           // the room plays another map: reload with it and join again
           leaveOnline();
           S.netStatus = 'switching map';
-          onWrongMap?.({ name, room, bots, map: m.map, mode: m.mode });
+          onWrongMap?.({ name, room, bots, map: m.map, mode: m.mode, propose });
           return;
         }
         myId = m.id;
@@ -1301,6 +1302,10 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
         S.netStatus = 'online';
         if (!S.tally) startTally();
         respawnAt(m.spawn);
+        // picked another map / mode for a room that already exists: put it to the room, once
+        const pr = S.lastJoin.propose;
+        S.lastJoin.propose = null;
+        if (pr && (pr.map !== m.map || pr.mode !== m.mode)) net.send({ t: 'propose', map: pr.map, mode: pr.mode });
       },
       onSnap: applySnap,
       onPing: (ms) => (S.ping = S.ping == null ? ms : Math.round(S.ping * 0.6 + ms * 0.4)),
@@ -1365,6 +1370,7 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       S.roomBots = m.m.bots;
       S.vote = m.m.vote || null;
       if (!S.vote) S.myVote = null;
+      S.prop = m.m.prop || null;
       const lead = m.a.reduce((b, r) => (!b || r[11] > b[11] ? r : b), null);
       const tdm = isTeamMode(m.m.mode);
       if (m.m.flags && sim.flags.length === m.m.flags.length) {
@@ -1489,6 +1495,11 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
       } else if (e.k === 'gren' && e.by !== myId) {
         const who = proxies.get(e.by);
         if (who) sim.throwGrenade(who, e.kind, { x: e.x, y: e.y, z: e.z }, { x: e.vx, y: e.vy, z: e.vz }, { replica: true });
+      } else if (e.k === 'propose') {
+        S.notice = { text: `${e.name} wants ${MAPS[e.map]?.name || e.map} · ${MODES[e.mode]?.name || e.mode}: vote in the menu`, t };
+        audio.sfx('switch');
+      } else if (e.k === 'proposefail') {
+        S.notice = { text: `Not enough votes: staying on this map`, t };
       } else if (e.k === 'teamswitch') {
         S.feed.push({ t, killer: e.name, victim: `joined ${TEAMS[e.team]?.name || ''}`, note: true, kt: e.team });
         if (S.feed.length > 6) S.feed.shift();
@@ -1873,6 +1884,9 @@ export function createGame({ container, overlay, minimap, onHud, map = 'tower', 
     sendChat: (text, team = false) => net?.send({ t: 'chat', text, team }),
     switchTeam: () => net && player.team != null && net.send({ t: 'team', team: 1 - player.team }),
     hostApply: (o) => net?.send({ t: 'host', map: o.map, mode: o.mode, bots: o.bots }),
+    // ask the room for another map / mode (the host's applies at once); yes / no on someone else's
+    proposeMap: (map, mode) => net?.send({ t: 'propose', map, mode }),
+    voteProposal: (yes) => net?.send({ t: 'pv', yes: !!yes }),
     castVote: (i) => {
       S.myVote = i;
       net?.send({ t: 'vote', i });

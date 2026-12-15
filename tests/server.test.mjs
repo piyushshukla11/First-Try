@@ -192,6 +192,31 @@ try {
   ok(H.last.a.some((r) => r[7] > 100), 'the Hunter has more than 100 health');
   H.ws.close();
 
+  // a guest proposes another map mid-match: it passes only once more than half the room says yes
+  const P1 = client({ room: 'proptest', name: 'Papa', bots: 0, map: 'tower', mode: 'ffa' });
+  await P1.ready;
+  await P1.until(() => P1.welcome);
+  const P2 = client({ room: 'proptest', name: 'Quebec', hero: 'shade' });
+  await P2.ready;
+  await P2.until(() => P2.welcome);
+  const P3 = client({ room: 'proptest', name: 'Romeo' });
+  await P3.ready;
+  await P3.until(() => P3.welcome && P3.last);
+  P2.send({ t: 'propose', map: 'docks', mode: 'hunt' });
+  await P3.until(() => P3.last?.m?.prop);
+  const pr = P3.last?.m?.prop;
+  ok(pr?.map === 'docks' && pr?.mode === 'hunt' && pr.yes.length === 1 && pr.need === 2 && P3.events.some((e) => e.k === 'propose'), 'a guest can propose a map: everyone sees it, 1 of 2 needed votes');
+  P3.send({ t: 'propose', map: 'city', mode: 'ffa' });
+  await sleep(300);
+  ok(P3.last?.m?.prop?.map === 'docks', 'only one proposal runs at a time');
+  P3.send({ t: 'pv', yes: false });
+  await sleep(300);
+  ok(!P1.mapchange && P1.last?.m?.prop, 'a no vote does not pass it');
+  P3.send({ t: 'pv', yes: true });
+  await P1.until(() => P1.mapchange);
+  ok(P1.mapchange?.map === 'docks' && P1.mapchange?.mode === 'hunt', 'a majority yes switches the room for everyone');
+  for (const c of [P1, P2, P3]) c.ws.close();
+
   for (const c of [A2, B, C]) c.ws.close();
 
   // end of a match: a vote on what's next; the most votes wins (a short-match server for this)

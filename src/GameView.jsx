@@ -594,6 +594,7 @@ export default function GameView({ view, setView, onReady }) {
   const [name, setName] = useState(() => localStorage.getItem('phaseline-name') || '');
   const [room, setRoom] = useState(() => new URLSearchParams(location.search).get('room') || 'halden');
   const [netBots, setNetBots] = useState(0);
+  const [suggest, setSuggest] = useState(null); // joining a room that exists: another map / mode to put to its players
   const [copied, setCopied] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -701,7 +702,9 @@ export default function GameView({ view, setView, onReady }) {
     history.replaceState(null, '', `?room=${roomCode}`);
     const info = await roomInfo(roomCode);
     const roomMap = info.exists ? info.map : mapId;
-    const j = { name: nm, room: roomCode, bots: netBots, map: roomMap, mode: info.exists ? info.mode : matchMode };
+    const want = info.exists && suggest && (suggest.map !== info.map || suggest.mode !== info.mode) ? suggest : null;
+    const j = { name: nm, room: roomCode, bots: netBots, map: roomMap, mode: info.exists ? info.mode : matchMode, propose: want };
+    setSuggest(null);
     if (roomMap !== mapId) {
       pendingJoin.current = j;
       setMapId(roomMap);
@@ -870,6 +873,12 @@ export default function GameView({ view, setView, onReady }) {
             {online && (
               <div className={`panel netchip ${online.status === 'online' ? '' : 'warn'}`}>
                 <span className="dot" /> {online.status === 'online' ? `ONLINE · ${online.room} · ${online.players}/6${online.ping != null ? ` · ${online.ping} ms` : ''}` : online.status === 'reconnecting' ? 'CONNECTION LOST · RECONNECTING…' : online.status.toUpperCase()}
+              </div>
+            )}
+            {online?.prop && (
+              <div className="panel netchip propchip">
+                VOTE · {MAPS[online.prop.map]?.name} · {MODES[online.prop.mode]?.short} · {online.prop.yes}/{online.prop.need} yes · {online.prop.left}s
+                {!online.prop.own && !online.prop.mine && <span className="muted"> · {TOUCH ? 'menu' : 'Esc'} to vote</span>}
               </div>
             )}
             {battle &&
@@ -1166,10 +1175,50 @@ export default function GameView({ view, setView, onReady }) {
                           Switch to {TEAMS[1 - h.team].name}
                         </button>
                       )}
-                      {online.host && !hostOpts && (
-                        <button onClick={() => setHostOpts({ map: h.mapId, mode: h.match?.mode || 'ffa', bots: online.bots })}>Change map / mode</button>
+                      {!hostOpts && !online.prop && (
+                        <button onClick={() => setHostOpts({ map: h.mapId, mode: h.match?.mode || 'ffa', bots: online.bots })}>{online.host ? 'Change map / mode' : 'Propose map / mode'}</button>
                       )}
                     </div>
+                    {online.prop && (
+                      <div className="proposal">
+                        <div>
+                          <b>{online.prop.own ? 'You' : online.prop.name}</b> {online.prop.own ? 'want' : 'wants'} <b>{MAPS[online.prop.map]?.name}</b> · {MODES[online.prop.mode]?.name}
+                          <span className="mono muted small">
+                            {' '}
+                            {online.prop.yes}/{online.prop.need} yes · {online.prop.left}s
+                          </span>
+                        </div>
+                        {!online.prop.own && (
+                          <div className="seg">
+                            <button className={online.prop.mine ? 'on' : ''} onClick={() => eng.current.voteProposal(true)}>
+                              Yes, switch
+                            </button>
+                            <button className={!online.prop.mine ? 'on' : ''} onClick={() => eng.current.voteProposal(false)}>
+                              No, stay
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {!online.host && hostOpts && (
+                      <div className="hostbox">
+                        <MapPicker value={hostOpts.map} onChange={(m) => setHostOpts({ ...hostOpts, map: m })} />
+                        <ModePicker value={hostOpts.mode} onChange={(m) => setHostOpts({ ...hostOpts, mode: m })} />
+                        <div className="row">
+                          <button
+                            className="primary"
+                            disabled={hostOpts.map === h.mapId && hostOpts.mode === h.match?.mode}
+                            onClick={() => {
+                              eng.current.proposeMap(hostOpts.map, hostOpts.mode);
+                              setHostOpts(null);
+                            }}
+                          >
+                            Propose · the room votes
+                          </button>
+                          <button onClick={() => setHostOpts(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    )}
                     {online.host && hostOpts && (
                       <div className="hostbox">
                         <MapPicker value={hostOpts.map} onChange={(m) => setHostOpts({ ...hostOpts, map: m })} />
@@ -1335,6 +1384,28 @@ export default function GameView({ view, setView, onReady }) {
                       ? `Room “${roomCode}” is playing ${MAPS[roomState.map]?.name || roomState.map} · ${MODES[roomState.mode]?.name || roomState.mode} · ${roomState.players}/${roomState.max} players. You will join that.`
                       : `“${roomCode}” is a new room: it will play the map and mode you pick here.`}
                 </div>
+                {roomState?.exists && !suggest && (
+                  <button className="suggest" onClick={() => setSuggest({ map: roomState.map, mode: roomState.mode })}>
+                    Want another map or mode? Suggest one
+                  </button>
+                )}
+                {roomState?.exists && suggest && (
+                  <>
+                    <div className="field">
+                      <label>
+                        Suggest a map <span className="muted small">· the room votes when you join (the host's pick applies at once)</span>
+                      </label>
+                      <MapPicker value={suggest.map} onChange={(m) => setSuggest({ ...suggest, map: m })} />
+                    </div>
+                    <div className="field">
+                      <label>Mode</label>
+                      <ModePicker value={suggest.mode} onChange={(m) => setSuggest({ ...suggest, mode: m })} />
+                    </div>
+                    <button className="suggest" onClick={() => setSuggest(null)}>
+                      Keep what the room is playing
+                    </button>
+                  </>
+                )}
                 {!roomState?.exists && (
                   <>
                     <div className="field">

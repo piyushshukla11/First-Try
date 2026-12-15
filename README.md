@@ -301,6 +301,10 @@ In a room:
   doesn't make the teams uneven), and for the **host** (the first player in the room) a **Change map / mode**
   box: map, mode and bots; applying it starts a new match and everyone reconnects to it, loading the new
   map if needed.
+- **Propose a map**: everyone else gets **Propose map / mode** in the same panel, and joining a room that
+  already exists has **Suggest one** on the Online tab. The room votes Yes / No in the pause menu (a VOTE
+  chip shows under the online status); more than half the players in the room saying yes switches it for
+  everyone, otherwise it lapses after 30 seconds. One vote at a time; 45 seconds between proposals per player.
 - **Map vote**: when a match ends, the results screen offers three choices for the next match (this one
   again and two others); the most votes wins, ties keep the same.
 
